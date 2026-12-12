@@ -158,20 +158,49 @@ expect("concatenated releases: first FLASH does not absorb the second release",
        two["PM FLASH"].startswith("Industrial output") and "Services PMI" not in two["PM FLASH"])
 
 # Real archive: each parsed release's own block yields its own summary.
+#
+# These checks read whatever EUR_WEEK.txt the local cache holds, so they are
+# written against the file's own content, not against one snapshot of it: a
+# week whose releases carry the three PM fields must yield all three for every
+# release, and a week written without them (the newest week on 12 Dec 2026,
+# and the two oldest) must yield none - never a neighbour's summary.
+import re as _re_pm  # noqa: E402
+
+_PM_FIELD_RE = _re_pm.compile(r"(?i)\bPM\s+(FLASH|READ|DEBATE)")
+
+
+def _archive_releases(block):
+    return [r for r in extract_releases(block) if getattr(r, "section", "data") == "archive"]
+
+
 real_path = _os.path.join(_REPO_ROOT, "data", "cache", "EUR_WEEK.txt")
 if _os.path.exists(real_path):
     text = io.open(real_path, encoding="utf-8").read()
-    blk = extract_blocks(text, source_file="EUR_WEEK.txt")[0]
-    rels = [r for r in extract_releases(blk) if getattr(r, "section", "data") == "archive"]
-    sums = [extract_pm_summary(r.raw_block) for r in rels]
-    expect("real EUR latest week: every archive release yields all three fields",
-           rels and all(len(s) == 3 for s in sums), f"{[len(s) for s in sums]}")
+    real_blocks = extract_blocks(text, source_file="EUR_WEEK.txt")
+    wrong, repeated, all_sums, releases_seen, with_fields = [], [], [], 0, 0
+    for week, blk in enumerate(real_blocks):
+        rels = _archive_releases(blk)
+        sums = [extract_pm_summary(r.raw_block) for r in rels]
+        releases_seen += len(rels)
+        for r, summary in zip(rels, sums):
+            carries = bool(_PM_FIELD_RE.search(r.raw_block))
+            with_fields += carries
+            if len(summary) != (3 if carries else 0):
+                wrong.append((week, r.title, len(summary)))
+        flashes = [dict(summary)["PM FLASH"] for summary in sums if len(summary) == 3]
+        if len(set(flashes)) != len(flashes):
+            repeated.append(week)
+        all_sums += sums
+    expect("real EUR, every week: a release that carries the PM fields yields all three; "
+           "one that carries none yields none",
+           releases_seen and with_fields and not wrong,
+           f"{releases_seen} releases, {with_fields} with fields, wrong={wrong[:5]}")
     expect("real EUR: no value carries a field label or a sub-label",
            not any(any(k in v for k in ("PM FLASH", "PM READ", "PM DEBATE", "Debate:",
                                         "Key takeaways:", "Professional insight:"))
-                   for s in sums for _f, v in s))
+                   for summary in all_sums for _f, v in summary))
     expect("real EUR: summaries differ per release (none attached to a neighbour)",
-           len({dict(s)["PM FLASH"] for s in sums}) == len(sums))
+           not repeated, f"weeks with a repeated summary: {repeated}")
 else:
     print("  skip - EUR_WEEK.txt not cached locally")
 
@@ -280,36 +309,66 @@ if _os.path.exists(real_path):
                           source="cache", fetched_at=None, error=None)
 
     streamlit_app._load_file = _fake_load_file
-    st.reset()
-    st.set_widget_value("wm_note_view_EUR_frozen_week", streamlit_app._WEEK_VIEW_ARCHIVE)
-    # 0 = All weeks, 1 = Last 4 weeks, 2 = newest single week
-    st.set_widget_value("wm_week_EUR_frozen_week", 2)
-    streamlit_app.tab_weekly_monitor({"scope": "EUR", "view": "frozen_week",
-                                      "levels": ["***", "****"], "themes": [], "time_window": "All"})
-    calls = st.calls()
-    exps = [str(c[2][0]) for c in calls if c[1] == "expander" and c[2]]
-    cards = [e for e in exps if "  |  " in e]
-    root_caps = [str(c[2][0]) for c in calls if c[1] == "caption" and c[0] == "root" and c[2]]
-    sums = [c for c in root_caps if c.count("  \n") == 2]
-    expect("real EUR archive: 10 release cards rendered", len(cards) == 10, f"got {len(cards)}")
-    expect("real EUR archive: one three-line summary per card", len(sums) == 10, f"got {len(sums)}")
-    expect("real EUR archive: summaries carry no labels",
-           not any(k in s for s in sums for k in ("PM FLASH", "PM READ-THROUGH", "PM DEBATE", "Debate:")))
-    # each summary directly follows its own card
-    seq = [(c[0], c[1], str(c[2][0]) if c[2] else "") for c in calls]
-    ok_follow = True
-    for i, (surf, kind, txt) in enumerate(seq):
-        if kind == "expander" and "  |  " in txt:
-            # inside the expander: columns + 3 meta captions + code, then our caption
-            nxt = [s for s in seq[i + 1:i + 9] if s[0] == "root" and s[1] in ("caption", "expander")]
-            if not nxt or nxt[0][1] != "caption":
-                ok_follow = False
-                break
-    expect("real EUR archive: every summary sits immediately under its own card", ok_follow)
-    expect("real EUR archive: header labels keep the date | stars | title format",
-           all(c.split("  |  ")[1] in ("*", "**", "***", "****") for c in cards))
-    expect("real EUR archive: no st.code outside expanders / no new boxes",
-           not any(c[1] == "container" for c in calls))
+
+    def _render_archive_week(week):
+        """The release archive of one week (0 = newest) through the page ->
+        (cards, three-line summaries, cards directly followed by a summary,
+        calls)."""
+        st.reset()
+        st.set_widget_value("wm_note_view_EUR_frozen_week", streamlit_app._WEEK_VIEW_ARCHIVE)
+        # 0 = All weeks, 1 = Last 4 weeks, 2 = newest single week, 3 = the one before, ...
+        st.set_widget_value("wm_week_EUR_frozen_week", 2 + week)
+        streamlit_app.tab_weekly_monitor({"scope": "EUR", "view": "frozen_week",
+                                          "levels": ["***", "****"], "themes": [], "time_window": "All"})
+        calls = st.calls()
+        cards = [str(c[2][0]) for c in calls
+                 if c[1] == "expander" and c[2] and "  |  " in str(c[2][0])]
+        root_caps = [str(c[2][0]) for c in calls if c[1] == "caption" and c[0] == "root" and c[2]]
+        sums = [c for c in root_caps if c.count("  \n") == 2]
+        # inside the expander: columns + 3 meta captions + code, then our caption
+        seq = [(c[0], c[1], str(c[2][0]) if c[2] else "") for c in calls]
+        followed = 0
+        for i, (_surf, kind, txt) in enumerate(seq):
+            if kind == "expander" and "  |  " in txt:
+                nxt = [x for x in seq[i + 1:i + 9] if x[0] == "root" and x[1] in ("caption", "expander")]
+                followed += bool(nxt and nxt[0][1] == "caption" and nxt[0][2].count("  \n") == 2)
+        return cards, sums, followed, calls
+
+    def _expected_week(week):
+        """What the file itself says that week must show: (*** / **** archive
+        releases, how many of them carry a PM summary)."""
+        shown = [r for r in _archive_releases(real_blocks[week]) if r.importance in ("***", "****")]
+        return len(shown), sum(len(extract_pm_summary(r.raw_block)) == 3 for r in shown)
+
+    # The newest week, whatever it holds, and the newest week whose releases
+    # carry PM summaries (the same week when the newest one has them).
+    summarised = next((w for w in range(len(real_blocks))
+                       if _expected_week(w)[0] and _expected_week(w)[0] == _expected_week(w)[1]), None)
+    expect("real EUR archive: the file has a week whose *** / **** releases all carry a PM summary",
+           summarised is not None)
+    weeks = [("newest week", 0)]
+    if summarised not in (None, 0):
+        weeks.append(("newest week with PM summaries", summarised))
+    for label, week in weeks:
+        n_shown, n_summarised = _expected_week(week)
+        cards, sums, followed, calls = _render_archive_week(week)
+        expect(f"real EUR archive, {label}: one card per *** / **** release",
+               n_shown > 0 and len(cards) == n_shown, f"got {len(cards)}, file has {n_shown}")
+        expect(f"real EUR archive, {label}: one three-line summary per release that carries one, "
+               "none for a release that has none",
+               len(sums) == n_summarised, f"got {len(sums)}, file has {n_summarised}")
+        expect(f"real EUR archive, {label}: summaries carry no labels",
+               not any(k in x for x in sums for k in ("PM FLASH", "PM READ-THROUGH", "PM DEBATE", "Debate:")))
+        expect(f"real EUR archive, {label}: every summary sits immediately under its own card",
+               followed == n_summarised, f"{followed} of {n_summarised}")
+        expect(f"real EUR archive, {label}: header labels keep the date | stars | title format",
+               all(c.split("  |  ")[1] in ("*", "**", "***", "****") for c in cards))
+        expect(f"real EUR archive, {label}: no st.code outside expanders / no new boxes",
+               not any(c[1] == "container" for c in calls))
+    if summarised is not None:
+        n_shown, n_summarised = _expected_week(summarised)
+        expect("real EUR archive: in a week that carries them, every card has its summary",
+               n_summarised == n_shown and _render_archive_week(summarised)[2] == n_shown)
 
     # Other note views are untouched: PM view renders no summaries.
     st.reset()
