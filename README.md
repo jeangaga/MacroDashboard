@@ -186,8 +186,8 @@ view switch away, and has its own Week Recap tab.
 py run_tests.py
 ```
 
-Runs all 18 suites in `tests/` offline and prints one summary
-(currently **548 assertions, 0 failures**). Exits non-zero if anything
+Runs all 25 suites in `tests/` offline and prints one summary
+(currently **951 assertions, 0 failures**). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |
@@ -196,9 +196,9 @@ fails, and prints the tail of each failing suite's output.
 | `-v` | stream each suite's full output |
 | `--real-streamlit` | import the installed streamlit instead of the stub |
 
-Run this before uploading changed files to GitHub — the app is deployed
-by hand-uploading, so a local pass is the only check that happens before
-it goes live.
+Run this before every push — Streamlit Cloud deploys straight from
+`main`, so a local pass is the only check that happens before a change
+goes live. See *Development and synchronization workflow* below.
 
 ### Why there's a streamlit stub
 
@@ -241,6 +241,45 @@ Older standalone test that pre-dates `tests/`, largely superseded by it.
 Runs offline against a synthetic DM+EUR sample. Verifies parsing, release
 extraction, country/theme tagging, importance filtering, and command
 parsing. No network needed.
+
+## Development and synchronization workflow
+
+**GitHub is the single source of truth**:
+`https://github.com/jeangaga/MacroDashboard` , branch `main`. The local
+application folder is a Git working copy of that repository (remote
+`origin`), used to develop, run and test the app. Files are never copied
+into GitHub by hand; every change travels through Git.
+
+Each development task follows the same cycle:
+
+| Step | What happens |
+|---|---|
+| Before | `git status`, `git fetch origin`, `git pull --ff-only origin main` — work always starts from the latest GitHub version, and existing local changes are never discarded silently |
+| During | edit in the working copy, update `README.md` / `PROJECT_MAP.md` when needed, run `py run_tests.py`, review `git diff` |
+| After | stage only the relevant files, commit with a descriptive message, `git push origin main`, then confirm `git rev-parse HEAD origin/main` prints one SHA |
+
+A task is done only when the change is tested, committed, pushed and the
+local and remote `main` are identical. A push to `main` redeploys the
+Streamlit Cloud app.
+
+To bring another machine (or a fresh folder) up to date:
+
+```bash
+git clone https://github.com/jeangaga/MacroDashboard.git
+# or, in an existing working copy
+git pull --ff-only origin main
+```
+
+Not published (`.gitignore`): secrets and credentials (`.env`,
+`.streamlit/secrets.toml`, tokens, keys), the `data/cache/` note cache,
+local databases, virtual environments, Python caches, logs, temporary
+files and backups. These stay on the local disk.
+
+Never used without explicit authorization: `git reset --hard`,
+`git clean -fd`, force-push, or anything that rewrites GitHub history.
+
+The full rules, as applied by Claude Code in every session, are in
+`CLAUDE.md`.
 
 ## Architecture
 

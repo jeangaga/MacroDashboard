@@ -408,6 +408,12 @@ with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 - `requirements.txt` — pinned deps.
 - `.streamlit/config.toml` — Streamlit theme/server config.
 - `data/cache/` — runtime-populated GitHub cache (gitignored).
+- `CLAUDE.md` — permanent workflow rules for Claude Code sessions: GitHub
+  `main` is the single source of truth, this folder is its Git working copy,
+  and every validated change is committed and pushed (see also the
+  *Development and synchronization workflow* section of `README.md`).
+- `.gitignore` — keeps secrets, the note cache, Python caches, virtual
+  environments, logs and local backups out of the public repository.
 
 ---
 

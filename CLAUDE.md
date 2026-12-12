@@ -1,0 +1,111 @@
+# MacroDashboard — permanent instructions for Claude Code
+
+These rules apply to every session working on this application, including after
+a conversation restart or context reset.
+
+## Source of truth
+
+- **GitHub is the single source of truth:** `https://github.com/jeangaga/MacroDashboard.git`,
+  remote `origin`, branch `main`.
+- This folder is the synchronized Git working copy of that repository. It is
+  also where the app is run and tested locally. Keep it in place.
+- **A push to `main` is a deployment.** Streamlit Cloud serves the app from
+  `main` (entry point `streamlit_app.py`), so only validated work is pushed.
+- The user never copies files into GitHub by hand. Git history replaces manual
+  version management: no duplicate application folders, no numbered copies of
+  source files (`parsers_v2.py`, `streamlit_app_old.py`, ...).
+
+## Before starting any modification
+
+1. Confirm the repository, remote and branch: `git remote -v`, `git branch --show-current`
+   (expect `origin` -> the URL above, branch `main`).
+2. `git status` — look for uncommitted local changes.
+3. `git fetch origin` — get the latest GitHub state.
+4. Check divergence: `git status -sb` / `git log --oneline main..origin/main` and `origin/main..main`.
+5. Synchronize with a safe fast-forward: `git pull --ff-only origin main`.
+   If it cannot fast-forward, stop and work out why before changing anything.
+6. Read the latest version of the files the task touches.
+
+Never start from an outdated local codebase. Never silently discard local
+modifications: if uncommitted work is present, identify what it is and either
+commit it, keep it, or ask.
+
+## During development
+
+1. Edit files directly in this working directory.
+2. Preserve all functionality unrelated to the request.
+3. Update documentation when behaviour, structure or workflow changes —
+   `README.md` and `PROJECT_MAP.md` in particular.
+4. Validate: syntax check the changed files and run the tests covering the
+   change with `py run_tests.py -k <name>` (the full offline suite is
+   `py run_tests.py`; it must end with `0 fail` before a push).
+5. Review `git diff` before committing.
+
+OneDrive note: this folder is synced by OneDrive and file writes have
+occasionally been truncated mid-content. After editing a large file, check that
+it is complete (e.g. `py -m py_compile <file>`) before committing.
+
+## After development
+
+1. Stage only the files that belong to the change (`git add <paths>` — never
+   `git add -A` blindly).
+2. Check the staged diff for secrets (see Security).
+3. Commit with a clear, descriptive message.
+4. `git push origin main`.
+5. Verify the push: `git fetch origin` then `git rev-parse HEAD origin/main`
+   must print the same SHA, and `git status -sb` must show no ahead/behind.
+6. The updated files stay on local disk — nothing more to do.
+
+Normal, validated application updates are committed and pushed to `main`
+directly, without asking for approval each time.
+
+If a push is rejected or a conflict is detected, investigate and resolve it
+safely (fetch, inspect both sides, merge or rebase the local commits). Do not
+bypass repository protection rules.
+
+## Definition of done
+
+A task is finished only when all of these hold; otherwise report the blocker
+explicitly:
+
+- the requested modification is implemented;
+- the relevant tests and validation checks pass;
+- the updated files are on local disk;
+- the commit exists;
+- the commit is pushed to GitHub;
+- local `main` and `origin/main` are verified identical.
+
+## Security (the repository is public)
+
+- Never commit API keys, credentials, `.env` files, Streamlit secrets
+  (`.streamlit/secrets.toml`), authentication tokens, personal or confidential
+  financial data, local databases, caches, virtual environments, Python caches,
+  temporary files, logs or local backups. `.gitignore` covers these — keep it
+  up to date when a new kind of local file appears.
+- `GITHUB_TOKEN` and the other settings are read from environment variables
+  (`core/config.py`); never hard-code a value.
+- Before every commit, inspect `git diff --cached` for secrets.
+- Ignoring a file must not remove it from disk: local configuration the app
+  needs stays where it is.
+- If a secret or confidential file is found tracked on GitHub, report it
+  immediately.
+
+## Forbidden without the user's explicit authorization
+
+- `git reset --hard`, `git clean -fd` (or any variant that discards work).
+- `git push --force` / `--force-with-lease`, or anything else that rewrites
+  GitHub history.
+- Deleting or overwriting existing work without first checking the differences.
+
+## Local environment
+
+- Git identity for this repository is set locally (`git config user.name` /
+  `user.email`) to the GitHub account and its `users.noreply.github.com`
+  address, so the personal e-mail address is not published in commits.
+- Multi-line commit messages: write the message to a temporary file outside
+  the repository and use `git commit -F <file>`. Windows PowerShell 5.1 breaks
+  `git commit -m` when the message contains double quotes.
+- Python: `py` (anaconda, Python 3.8). Tests run offline through a streamlit
+  stub in `tests/_stubs/` — see `README.md`.
+- Run the app locally: `streamlit run streamlit_app.py`.
+- Code structure and module responsibilities: `PROJECT_MAP.md`.
