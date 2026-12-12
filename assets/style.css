@@ -166,21 +166,28 @@
   max-width: none;
 }
 
-/* --- Navigation tabs ------------------------------------------------------ */
+/* --- Navigation tabs ------------------------------------------------------
+   Matched by role, never by tag: a tab is a <button> in Streamlit up to 1.4x
+   and a <div data-testid="stTab"> in later releases (Streamlit Cloud). The
+   spacing between tabs comes from the tab's own padding, so it does not
+   depend on which of the two Streamlit renders. */
 [data-testid="stTabs"] [role="tablist"] {
   gap: 0.15rem;
   border-bottom: 1px solid var(--mtd-border);
 }
-[data-testid="stTabs"] button[role="tab"] {
+[data-testid="stTabs"] [role="tab"] {
   padding: 0.55rem 0.85rem;
   min-height: 2.75rem;              /* touch target */
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
 }
-[data-testid="stTabs"] button[role="tab"] p {
+[data-testid="stTabs"] [role="tab"] p {
   font-size: 0.95rem;
   font-weight: 600;
   max-width: none;
 }
-[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p {
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
   color: var(--mtd-navy);
 }
 
@@ -219,10 +226,10 @@
   [data-testid="stMarkdownContainer"] ol {
     padding-left: 1.1rem;
   }
-  [data-testid="stTabs"] button[role="tab"] {
+  [data-testid="stTabs"] [role="tab"] {
     padding: 0.5rem 0.6rem;
   }
-  [data-testid="stTabs"] button[role="tab"] p {
+  [data-testid="stTabs"] [role="tab"] p {
     font-size: 0.9rem;
   }
   [data-testid="stCode"] pre,

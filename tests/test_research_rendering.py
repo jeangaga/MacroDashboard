@@ -93,6 +93,10 @@ expect("stylesheet uses the brief's palette",
 expect("stylesheet targets stable test ids, not generated class names",
        "data-testid" in css and "st-emotion" not in css and not re.search(r"\.css-[a-z0-9]{5,}", css))
 expect("stylesheet has a phone breakpoint", "@media (max-width: 640px)" in css)
+# Tabs are <button role="tab"> in Streamlit <= 1.4x and <div role="tab"> on
+# Streamlit Cloud's newer release; a tag-specific selector silently misses one.
+expect("tabs are styled by role, not by tag",
+       '[role="tab"]' in css and not re.search(r'\b(?:button|div)\[role="tab', css))
 expect("long text wraps and tables scroll in their own box",
        "overflow-wrap: anywhere" in css and "overflow-x: auto" in css)
 expect("stylesheet cannot close its own <style> tag", "</style" not in css.lower())
