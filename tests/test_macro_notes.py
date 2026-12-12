@@ -144,12 +144,13 @@ expect("empty list -> empty versions", streamlit_app._macro_note_versions([]) ==
 src_path = _os.path.join(_REPO_ROOT, "streamlit_app.py")
 with open(src_path, "r", encoding="utf-8") as fh:
     src = fh.read()
-expect("Weekly week selector uses index=0 default",
-       'index=0,  # default = "All weeks"' in src,
-       "missing 'index=0' default-marker in streamlit_app.py")
-expect("Weekly week selector NOT defaulting to index=1",
-       not re.search(r'index\s*=\s*1,\s*#\s*default\s*=\s*"All weeks"', src),
-       "found a stray index=1 'All weeks' default")
+expect("Weekly week selector defaults to the last 4 weeks when available",
+       '# default = "Last 4 weeks" when available' in src
+       and "_WM_DEFAULT_WEEKS = 4" in src,
+       "missing 'Last 4 weeks' default-marker in streamlit_app.py")
+expect("Weekly week selector falls back to 'All weeks' for files with 4 or fewer",
+       "index=1 if has_recent else 0" in src,
+       "missing the has_recent fallback")
 
 
 # ---------------------------------------------------------------------------

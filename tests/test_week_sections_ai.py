@@ -445,15 +445,15 @@ expect("old '3 KEY RELEASES' still found",
 # ---------------------------------------------------------------------------
 import streamlit_app  # noqa: E402
 
-expect("new-format note defaults to the PM view",
-       streamlit_app._default_week_view([new_block]) == streamlit_app._WEEK_VIEW_PM,
+expect("new-format note still defaults to the release archive",
+       streamlit_app._default_week_view([new_block]) == streamlit_app._WEEK_VIEW_ARCHIVE,
        f"got {streamlit_app._default_week_view([new_block])!r}")
 expect("old-format note falls back to the release archive",
        streamlit_app._default_week_view([old_block]) == streamlit_app._WEEK_VIEW_ARCHIVE,
        f"got {streamlit_app._default_week_view([old_block])!r}")
-expect("mixed set defaults to PM when any week has an I",
+expect("mixed set defaults to the release archive",
        streamlit_app._default_week_view([old_block, new_block])
-       == streamlit_app._WEEK_VIEW_PM)
+       == streamlit_app._WEEK_VIEW_ARCHIVE)
 expect("empty set falls back to the archive",
        streamlit_app._default_week_view([]) == streamlit_app._WEEK_VIEW_ARCHIVE)
 
