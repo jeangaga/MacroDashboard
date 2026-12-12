@@ -12,17 +12,27 @@ calls.
 
 ## Research files
 
-Each currency or region has up to four complementary files in `notes/`:
+Each currency or region has three **core** research files in `notes/`, and
+one optional one:
 
-| File | Role | Where it is shown |
-|---|---|---|
-| `CCY_TRADING.txt` | Current investment assessment, the quick daily read | Trading |
-| `CCY_WEEK.txt` | Finalized weekly research and release history (A-I spine) | Week Recap, Weekly Monitor, Macro Synthesis, Catalogue |
-| `CCY_WEEK_LIVE_MACRO.txt` | The week still in progress | Weekly Monitor (Live week) |
-| `CCY_MACRO_NOTE.txt` | Slower structural view | Macro Notes |
+| File | Layer | Role | Where it is shown |
+|---|---|---|---|
+| `CCY_TRADING.txt` | core | Current operational read, written on demand | Trading |
+| `CCY_MACRO_NOTE.txt` | core | Structural 3-6 month scenario, updated periodically | Macro Notes |
+| `CCY_WEEK.txt` | core | Finalized weekly research and release history (A-I spine) | Week Recap, Weekly Monitor, Macro Synthesis, Catalogue |
+| `CCY_WEEK_LIVE_MACRO.txt` | optional | Provisional, in-progress week; rarely used | Weekly Monitor (Live week) |
 
 The Trading file does not replace the others: it is the entry point, and the
 research pages hold the detail and the history behind it.
+
+The three core files are produced independently. The Trading workflow has
+its own Dynamic Catch-Up Protocol: when the finalized WEEK does not yet
+cover the latest tradable developments, the Trading brief does that research
+itself. **Trading research therefore does not depend on LIVE WEEK**, and a
+missing, empty or old LIVE WEEK file is never treated as a gap. Because the
+files move separately, a Trading brief can also predate the newest WEEK or
+Macro Note - which is what the *Research status* panel on the Trading tab
+reports (see *Research status* below).
 
 ## What it does
 
@@ -38,10 +48,13 @@ research pages hold the detail and the history behind it.
 1. **Trading** - the landing page. Reads `notes/<SCOPE>_TRADING.txt` and lays
    it out for a quick read:
 
-   - header: currency / region, the note's own title, then three separate
-     facts - **Research as of** (the date the note itself states, as written),
-     **Source file**, and **Retrieved from GitHub** (when the app downloaded
-     the file, in UTC, and whether it came from GitHub or the local cache);
+   - header: currency / region and the note's own title;
+   - **Research status**, a compact panel (open by default, collapsible):
+     one row each for Trading, Macro Note and Frozen WEEK with the research
+     date and a status, and a last row for the GitHub retrieval. Under it,
+     collapsed, **Optional sources & technical details**. See *Research
+     status* below;
+   - the note's own header lines, as written;
    - **PM Flash**, when the file has one;
    - **1. Macro Scenario**, **2. Macro Impulse**, **3. Recent Developments**,
      **4. Yesterday / Today**, **5. Looking Ahead** - numbered from the
@@ -59,10 +72,11 @@ research pages hold the detail and the history behind it.
    dropped; a file with no section headers is shown in full as written.
    Nothing is invented: a missing section is simply absent.
 
-   A scope with no Trading file gets a short availability message and a
-   pointer to the research tabs - never another currency's brief. The page
-   depends on the scope only; the sidebar's View, Importance and Time window
-   controls belong to the research pages and do not change it.
+   A scope with no Trading file still gets the Research status panel for
+   the layers it does have, then a short availability message and a pointer
+   to the research tabs - never another currency's brief. The page depends on
+   the scope only; the sidebar's View, Importance and Time window controls
+   belong to the research pages and do not change it.
 2. **Week Recap** - section `I` (compressed week note) for
    the most recent weeks, **stacked newest-first**, one below the other with a
    divider between them, so you read back through time by scrolling down. Two
@@ -114,14 +128,163 @@ bare `****` importance flags) are escaped so they print as written.
 the stored text in a monospace box, exactly as the app showed it before. The
 catalogue's text export is always monospace, since it exists to be copied.
 
+## Research status
+
+The panel at the top of the Trading tab answers two questions that the
+research files cannot answer on their own page: *how old is each layer?* and
+*was the Trading brief built on the latest WEEK and Macro Note?* It is
+computed by `core/freshness.py` from what the files themselves state. The app
+writes nothing, calls no model, and never edits a research file.
+
+```
+Research status    Date                  Status
+Trading            9 Dec 2026            Aging, 2 business days old
+Macro Note         4 Dec 2026            Recent, 8 days old - Incorporated
+Frozen WEEK        29 Nov - 5 Dec 2026   Incorporated - window ended 7 days ago
+GitHub retrieval   12 Dec 2026, 08:42    Successful, 3 files
+```
+
+### Four different dates
+
+| Date | Meaning | Where it comes from |
+|---|---|---|
+| Research as-of | When the analysis was written | Trading: its header line. Macro Note: the latest version's own date. WEEK: the end of the latest finalized DATA WINDOW |
+| Coverage | How far the information runs | WEEK: the DATA WINDOW end. Trading: an explicit catch-up-through statement, when the file has one |
+| Incorporation | Whether Trading used the current WEEK / Macro Note | Only what Trading says about its sources (below) |
+| Retrieval | When the app downloaded the file | The loader's timestamp, shown in Paris time |
+
+They are never substituted for one another. In particular a file downloaded
+a minute ago is not recent research, and an unknown research date is shown
+as `Date unavailable`, never as today.
+
+### How each date is read
+
+- **Trading** - the header line of the note (`Last analytical update:`,
+  `Initialized / last analytical update:`, `Updated:`, `As of:` ... or the
+  future `AS_OF:` key). A date that merely appears in the analysis is never
+  used. The catch-up date is read only from an explicit statement
+  (`Last macro catch-up: ... through <date>` in the research baseline, or
+  `CATCHUP_THROUGH:`); most current files state none, and the panel says so.
+- **Macro Note** - the files hold several versions. Each is dated by its own
+  opening lines, in every spelling in use: `As of:`, `As of date:`,
+  `**As of:** ...`, `AS OF:`, `Reference date:`, `Macro reference date:`,
+  `Updated through:`, `Information cut-off:`, `Public-tape update:`,
+  `Public market tape through:`, `Post-reference developments: through ...`,
+  and the legacy `Date:`. The version's date is the later of its "as of" and
+  "updated through" statements; failing those its reference date, then a
+  legacy date, then the end of its data window. The newest date wins; the
+  file's own order (newest on top) only breaks ties, and a version with no
+  readable date goes last. **The Macro Notes tab uses the same function**, so
+  both always show the same latest note. If an undated version sits above
+  the chosen one, the panel says the ordering is uncertain.
+- **Frozen WEEK** - the DATA WINDOW with the latest end date, wherever its
+  block sits in the file. Nothing is assumed about the window: not seven
+  days, not a Friday end, not newest-first order. A block filed under another
+  currency's markers inside the file is never read as this scope's research
+  (the panel notes its presence).
+
+### Freshness classes
+
+Thresholds are in `core/config.py` (`FRESHNESS_THRESHOLDS`), not in the page.
+
+| Layer | Class | Rule |
+|---|---|---|
+| Trading | Current | 0-1 business days since the research date |
+| Trading | Aging | 2-3 business days |
+| Trading | Refresh recommended | 4 or more business days |
+| Macro Note | Recent | 0-14 calendar days |
+| Macro Note | Aging | 15-28 days |
+| Macro Note | Review recommended | more than 28 days (age is not invalidity) |
+| Frozen WEEK | - | never classified; the panel states when the window ended |
+
+"Today" is the date in Europe/Paris. Business days are Monday to Friday, so
+a Friday brief is not older on Sunday than on Friday night, and is one
+business day old on Monday. If the brief states a catch-up date two or more
+business days before its as-of date, it is aged from the catch-up date and
+the row shows both.
+
+### Incorporation
+
+A WEEK or Macro Note dated before the Trading brief is **not** thereby
+reported as used. The status comes only from what Trading says about its
+sources - today, the `RESEARCH BASELINE` section, where each brief cites the
+files it read (`USD_WEEK.txt blob <id>; latest block 29 Nov-5 Dec`), and in
+future the metadata keys below.
+
+| Status | When |
+|---|---|
+| Incorporated | Trading cites the exact file version now on GitHub (git blob id), or names the block it used and that block is still the latest - even if the archive file has since changed elsewhere |
+| Newer research available | Trading names an older block than the latest one |
+| Not yet incorporated | Trading records that the file did not exist, and it does now |
+| Newer coverage available | Trading cites nothing for the source, and the source runs past Trading's stated catch-up date |
+| Incorporation unverified | Trading cites nothing that can be checked |
+| Unavailable | The source file is missing |
+
+Identifiers are compared only within one scheme: a git blob id with the
+file's blob id (computed locally from the bytes GitHub served, no extra
+request), a date with a research date. A commit id, label or other hash is
+shown and not compared. Uncertainty is reported as such rather than as a
+green status.
+
+### Retrieval
+
+The last row summarises the three core files: `Successful, 3 files`,
+`2 GitHub - 1 cached`, `... stale cache (GitHub unavailable)`,
+`... retrieval failed`, `... unavailable` (the file is not on GitHub). The
+time is the oldest download among the copies on screen, in Paris time. Per
+file details - name, time, state, version id - are in the collapsed section.
+**Refresh from GitHub** reloads all three.
+
+### Optional LIVE WEEK
+
+LIVE WEEK never appears as a row, never changes a core status and is never
+counted as missing. It is not even downloaded by the Trading tab unless the
+box *Load the optional LIVE WEEK file* in the collapsed section is ticked
+(scopes with a LIVE file configured: USD, EUR, DM, EM). When loaded, the
+section says either that it carries a provisional window beyond the frozen
+WEEK, `No newer provisional window`, or `Optional source not available`.
+The Weekly Monitor's *Live week* view is unchanged.
+
+### Forward-compatible metadata (not required, not yet in the files)
+
+A Trading file may carry explicit `KEY: value` lines; when present they take
+precedence over the prose of the research baseline. Files without them keep
+working exactly as now.
+
+```
+AS_OF: 2026-12-11 08:00
+TIMEZONE: Europe/Paris
+CATCHUP_THROUGH: 2026-12-10
+MACRO_NOTE_AS_OF: 2026-12-04
+MACRO_NOTE_VERSION: git-blob:<40 hex>
+WEEK_DATA_END: 2026-12-05
+WEEK_SOURCE_VERSION: git-blob:<40 hex>
+RESEARCH_STATUS: COMPLETE | PARTIAL
+LIVE_WEEK_DATA_END / LIVE_WEEK_SOURCE_VERSION   (only if LIVE WEEK was used)
+```
+
+### Limitations
+
+- No holiday calendar: a public holiday counts as a business day.
+- Dates are read from statements, not inferred. A file that states its date
+  in a wording not listed above shows `Date unavailable` until the wording is
+  added to `core/freshness.py` or `core/trading.py`.
+- Most Trading files state no catch-up-through date, so coverage can only be
+  shown for the ones that do.
+- Incorporation rests on the Trading brief's own account of its sources. A
+  brief that cites nothing can only be `Incorporation unverified`.
+
 ## Look and layout
 
 - Light theme by default: `.streamlit/config.toml` (navy `#183A61` on
   `#F7F8FA`, text `#1F2937`).
 - `assets/style.css` adds spacing, heading hierarchy, a readable line length,
-  wrapping for long URLs and a phone breakpoint. It uses Streamlit's
-  `data-testid` attributes only; if a selector ever stops matching, the app
-  falls back to the plain themed Streamlit look and keeps working.
+  wrapping for long URLs and a phone breakpoint. It selects on Streamlit's
+  `data-testid` attributes and ARIA roles, plus one keyed container
+  (`.st-key-research-status`, the Research status panel, so its table can
+  wrap on a phone) - never on generated class names. If a selector ever
+  stops matching, the app falls back to the plain themed Streamlit look and
+  keeps working.
 - `core/theme.py` injects the stylesheet and the page header. These two static
   strings are the only use of `unsafe_allow_html` in the app; research text
   never goes through it (enforced by `tests/test_research_rendering.py`).
@@ -139,6 +302,11 @@ catalogue's text export is always monospace, since it exists to be copied.
 - **DM currencies (7):** AUD, CAD, CHF, GBP, JPY, NOK, SEK
 - **EM currencies (9):** BRL, CNH, INR, KRW, MXN, PLN, TRY, TWD, ZAR
 - **PM / shared (4):** WEEKPM, MACROPM, SHORT_WEEK, ARC
+
+Macro Note files are mapped for USD, EUR, AUD, CAD, CHF, GBP, JPY, NOK, SEK,
+BRL, CNH, INR, MXN and ZAR - every scope whose `CCY_MACRO_NOTE.txt` exists in
+the research repository. DM, EM, KRW, PLN, TRY and TWD have none; the panel
+shows `Not configured` for them.
 
 ## Command bar shortcuts
 
@@ -178,11 +346,14 @@ All defaults live in `core/config.py`. Environment variables can override:
 
 ## Cache
 
-Fetched files are written to `data/cache/`. If GitHub is unreachable,
-the app falls back to the cached copy and marks it `stale cache` in the
-UI. Click **Refresh from GitHub** in the sidebar to bust the cache: the next
-load of every file goes to GitHub even inside the freshness window, and if
-GitHub cannot be reached the saved copy is kept.
+Fetched files are written to `data/cache/`, byte for byte, so the version
+id of a cached copy (its git blob id) is the same as the file's on GitHub.
+If GitHub is unreachable, the app falls back to the cached copy and marks it
+`stale cache` in the UI. Click **Refresh from GitHub** in the sidebar to bust
+the cache: the next load of every file goes to GitHub even inside the
+freshness window, and if GitHub cannot be reached the saved copy is kept.
+The time shown for a file is always when that copy was downloaded, never the
+time the page was drawn.
 
 ## WEEK note format (A-I)
 
@@ -272,8 +443,8 @@ view switch away, and has its own Week Recap tab.
 py run_tests.py
 ```
 
-Runs all 29 suites in `tests/` offline and prints one summary
-(currently **1193 assertions, 0 failures**). Exits non-zero if anything
+Runs all 31 suites in `tests/` offline and prints one summary
+(currently **1559 assertions, 0 failures**). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |
@@ -288,7 +459,7 @@ goes live. See *Development and synchronization workflow* below.
 
 ### Why there's a streamlit stub
 
-Eleven suites import `streamlit_app`, which needs `st.cache_data`,
+Twelve suites import `streamlit_app`, which needs `st.cache_data`,
 `st.rerun` and row-selection `st.dataframe`. Any streamlit older than
 ~1.30 can't import it at all, so those suites were unrunnable on an old
 local interpreter.
@@ -376,11 +547,13 @@ core/
   loaders.py           GitHub fetch + local cache fallback, refresh
   parsers.py           WEEK files: marker splitting + release extraction
   trading.py           TRADING files: section parser (separate from parsers.py)
+  freshness.py         Research status: dates, ages, incorporation (pure)
   article.py           Research text -> safe Markdown (no HTML)
   theme.py             Title, stylesheet injection, page header
   search.py            Filter + inflation preset + QUICK command parser
   render.py            Streamlit render helpers (cards, blocks, badges,
-                       render_research_text: article or raw)
+                       render_research_text: article or raw, Research
+                       status panel)
 assets/style.css       Spacing, typography, responsive rules
 .streamlit/config.toml Light theme colours
 utils/
@@ -401,9 +574,11 @@ data/cache/            Local cache of fetched files
 - The article view formats what it can recognise (headings, lists, tables,
   links). Unusual layouts fall back to plain paragraphs or a preformatted
   block; the Raw text switch always shows the stored text.
+- Research status: see its own *Limitations* list above (no holiday
+  calendar; dates and incorporation only as far as the files state them).
 - Not in this phase (planned later): cross-asset and equity-index pages,
-  trading signals or recommendations, freshness scoring, cross-currency
-  ranking, portfolio tools, charts and market data.
+  trading signals or recommendations, cross-currency ranking, portfolio
+  tools, charts and market data.
 - Date parsing is best-effort; sorting "by date" falls back to string
   compare when the parse fails.
 - No semantic search yet - this is keyword + metadata only.

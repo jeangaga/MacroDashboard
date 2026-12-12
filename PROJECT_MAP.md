@@ -23,6 +23,7 @@ streamlit_app.py         (UI entry point - 1025 lines)
         +--> core/render.py        Streamlit widget helpers
         |       \-- core/article.py   research text -> safe Markdown
         +--> core/trading.py       TRADING file -> TradingNote (own parser)
+        +--> core/freshness.py     Research status: dates, ages, incorporation
         +--> core/theme.py         title, stylesheet (assets/style.css), header
 ```
 
@@ -35,6 +36,13 @@ changing the WEEK parser (`core/parsers.py`) or the research tabs' logic:
    blocks, with a sidebar **Raw text (all tabs)** switch back to the stored text.
 3. **Light theme** (`.streamlit/config.toml`, `assets/style.css`,
    `core/theme.py`) and a header currency picker for phones.
+
+V2.0 phase 2 added the **Research status** panel at the top of the Trading
+tab (`core/freshness.py`, `render_research_status`): how old each of the three
+core research layers is, and whether the Trading brief was built on the
+latest WEEK and Macro Note. It also made the Macro Notes tab and the panel
+share one "latest version" function, and mapped the Macro Note files that
+exist for CAD, CHF, NOK, SEK, INR and ZAR. `core/parsers.py` was not changed.
 
 Data flow at runtime: sidebar picks scope -> tabs call `_load_many()` -> cached
 GitHub fetch -> `extract_blocks()` -> `extract_releases()` -> filter / dedup /
@@ -52,6 +60,7 @@ group -> Streamlit render.
 | `core/render.py` | `core.{article, config, loaders, parsers}`, `utils.text` | streamlit | Streamlit |
 | `core/article.py` | — | re | none (pure) |
 | `core/trading.py` | `core.article` | re, datetime, dataclasses | none (pure) |
+| `core/freshness.py` | `core.{article, config, parsers, trading}`, `utils.text` | re, datetime, dataclasses | none (pure) |
 | `core/theme.py` | `core.config` | streamlit, html | reads `assets/style.css` |
 | `core/search.py` | `core.{config, parsers}`, `utils.text` | pandas | none (pure) |
 | `utils/github.py` | `core.config` | requests, base64 | network |
@@ -119,25 +128,36 @@ Known quirk, unchanged: the sidebar's **Time window** value is returned in
 - `tab_trading(state)` — **first tab, the landing page.** Loads
   `trading_filename(scope)` (`<SCOPE>_TRADING.txt`) through the same
   `_load_file` cache as every other tab, parses it with
-  `core.trading.parse_trading_note`, and renders: the note title; three
-  facts in columns (**Research as of** — as written in the file; **Source
-  file**; **Retrieved from GitHub** — `_retrieval_stamp`); the note's own
-  header lines; PM Flash in a bordered container; the reading roles numbered
+  `core.trading.parse_trading_note`, and renders: the note title; the
+  **Research status** panel and its collapsed technical section (below);
+  the note's own header lines; PM Flash in a bordered container; the reading roles numbered
   from 1 in `READING_ROLES` order, each section under its original header;
   unrecognised (`ROLE_OTHER`) sections open under their own headers; a
   collapsed Compressed Week Note; baseline and appendix sections as collapsed
   expanders; and a **Raw source** expander (`st.code` of the stored file).
-  Branches: PM scope → `st.info`; no text and a 404 → `st.info` "No Trading
+  Branches: PM scope → `st.info` (no panel, nothing loaded); no text and a
+  404 → the panel for the layers that exist, then `st.info` "No Trading
   Brief has been published for X yet"; no text and another error →
   `st.warning`; stale copy → `st.warning` above the note; unstructured file →
   `st.info` + the full text. It never loads another scope's file.
-- `_latest_compressed_week_note(scope)` — `(label, body, filename)` of the
-  newest section `I` in `SCOPE_FILES[scope]["frozen_week"]`, reusing
-  `extract_blocks` + `_recap_entries`. Used only when the Trading file has no
-  compressed section of its own; the expander says which file it came from.
-- `_retrieval_stamp(result)` — `"12 Dec 2026, 15:02 UTC (fetched from GitHub)"`
-  / `(from the local cache)` / `(last good copy, GitHub unreachable)`; "time
-  not recorded" when `fetched_at` is empty.
+- `_trading_week_file(scope)` — `(filename, LoadResult, blocks)` for the
+  scope's frozen WEEK file: loaded and parsed **once** per run, shared by the
+  panel and the Compressed Week Note.
+- `_trading_research_status(scope, trading_file, trading_result, note, week)`
+  — builds the `core.freshness.ResearchStatus`. Loads the Macro Note
+  (`SCOPE_FILES[scope]["macro_note"]`) through `_load_file`; the Trading and
+  WEEK results are passed in. The optional LIVE WEEK file is loaded **only**
+  when the session key `rs_live_<SCOPE>` (`_LIVE_WEEK_KEY`) is true. "Today"
+  is `paris_today(time.time())`.
+- `_render_trading_research_status(scope, status)` — `render_research_status`
+  (the open panel), then the collapsed **Optional sources & technical
+  details** expander holding the LIVE WEEK checkbox (only for scopes with a
+  LIVE file configured) and `render_research_details`. Expanders cannot be
+  nested, so the two are siblings.
+- `_latest_compressed_week_note(scope, week=None)` — `(label, body, filename)`
+  of the newest section `I` in `SCOPE_FILES[scope]["frozen_week"]`, reusing
+  `_recap_entries`. Used only when the Trading file has no compressed section
+  of its own; the expander says which file it came from.
 - `_render_trading_body(section)` — `render_research_text(section.body)`, or an
   "empty in the source file" caption.
 - `_header_scope_picker(container, scope)` / `_apply_header_scope()` — the
@@ -159,15 +179,15 @@ Known quirk, unchanged: the sidebar's **Time window** value is returned in
 - `_default_week_view(blocks)` — **Release archive, always** (changed 2026-10-24 by request; it used to pick the PM view when a week had an `I`). `blocks` is accepted but unused so the seeder and tests keep one place to ask.
 - `_seed_week_view(session_state, key, default_view)` — writes the default into `session_state` (streamlit ignores `index=` once a keyed widget has a value) without stomping a manual choice; re-seeds only when the computed default itself changes. Same problem `_seed_macro_note_picker` solves for Macro Notes.
 - The grouped Central Bank Tape card renders **only** in Release archive — the analysis and full-note views already render `D` in its own right, and two copies of the tape is worse than none.
-- `_macro_note_versions(blocks)` — sorts note blocks by end-date desc, start-date desc, stable index. Window-less blocks sink to bottom. Returns 5-tuples `(block, label, start, end, idx)`.
-- `tab_macro_notes(state)` — file selector defaults to scope's macro-note file. View dropdown picks Latest only / Previous / All archive. Header (`File: … | Scope: … | Latest data window: …`) rendered exactly once.
+- `_macro_note_versions(blocks)` — newest version first, as 5-tuples `(block, label, start, end, idx)`. The ordering is `core.freshness.order_macro_versions`, **the same function the Research status panel uses**, so the two always name the same latest note: each version is dated by its own header (`As of` in every spelling, `Updated through`, `Information cut-off`, `Reference date`, legacy `Date:`), then by its data window; undated versions go last; file order breaks ties. Until Dec 2026 only a plain `As of:` line was read, and a newer note written as `**As of:** …` or with a `Reference date:` ranked below older ones (nine of the fourteen files showed a non-newest note as "latest").
+- `tab_macro_notes(state)` — file selector defaults to scope's macro-note file. View dropdown picks Latest only / Previous / All archive. Header (`File: … | Scope: … | Latest data window: … | Latest note dated … (label)`) rendered exactly once; a second caption appears only when an undated version sits above the chosen one.
 - **Macro Notes presentation helpers** (display only; parsing, version detection, ordering and `raw_text` untouched):
   - `_render_macro_note_content(text)` — renders one version as a research page. When the note carries `# I. COMPRESSED NOTE`: the note’s own H1 + metadata, then **PM COMPRESSED NOTE** in a bordered container (caption “30–60 second read”), `st.divider()`, then **Full Macro Note** with the compressed part removed. Otherwise the whole note, formatted. Never `st.code`, except under the sidebar **Raw text** switch, which shows the stored version verbatim.
   - `_split_compressed_note(text)` — **pure**: `(full_note, compressed_note)`. Matches only `# I. COMPRESSED NOTE` / `## I. COMPRESSED NOTE` (whitespace/case tolerant; `###`, `# II.`, `COMPRESSED NOTES` and prose decoys do not match). Absent → `(cleaned_text, None)`; heading with empty body → `(full, "")`. The heading line is dropped from the body because the page supplies its own.
   - `_strip_macro_note_markers(text)` — drops `<<STEM_BEGIN>>` / `<<STEM_END>>` wrapper lines (2–3 brackets) for display; a marker token inside prose is left alone.
   - `_note_has_h1(text)` / `_split_note_head(full)` — a note that opens with its own `# ` title is titled by it, so the Latest view no longer stacks `### SCOPE - Macro Note` on top of `# CAD Macro Note — …`; legacy plain-text notes keep the synthetic heading. `head` = H1 + metadata before the first `## `, shown above the compressed block; `body` = the rest, shown under Full Macro Note. head + body is the whole note.
   - `_markdown_for_display(text)` — two-space hard break on every source line, because these notes put `**As of date:**` / `**Horizon:**` and each signal-board row on consecutive lines with no blank line between and Markdown would fold them into one paragraph; paragraphs in the notes are single lines (up to ~1,100 chars) so authored Markdown is unaffected. Also applies `_escape_importance_flags`.
-  - Config gap, deliberately not touched: `SCOPE_FILES["CAD"]["macro_note"]` is `""`, so CAD is not selectable in the picker even though `CAD_MACRO_NOTE.txt` (the reference format) parses fine. Also, the newest CAD note has no parseable top-level `Data window:` line, so the unchanged `_macro_note_versions` ordering ranks the dated 27 May note as “latest” and the 9 September note lands in Previous/Archive.
+  - Closed in Dec 2026: CAD (and CHF, NOK, SEK, INR, ZAR) are now mapped in `SCOPE_FILES` and selectable in the picker, and the newest CAD note (9 September, `**As of date:**`) is ranked latest by the shared ordering.
 - `tab_release_search(sidebar_state, command_state)` — query / scopes / themes / levels / time-window / release-type / countries / deep-search. Results shown as Cards or Table.
 - `tab_theme_monitor(sidebar_state)` — focused recap per theme (Inflation/Labor/…) with time-window + scope + countries filter.
 - `_release_sort_key(r)` — date-or-min sort key used by catalogue.
@@ -200,6 +220,15 @@ Pure-data module. Defines every constant the rest of the app keys off.
 pm_style, macro_note}` filenames. `REGION_FILES` is an alias. `ALL_NOTE_FILES`
 is the deduped union.
 
+**Research layers and freshness** — `CORE_RESEARCH_SOURCES`
+(`trading`, `macro_note`, `frozen_week`), `OPTIONAL_RESEARCH_SOURCES`
+(`live_week`), `RESEARCH_SOURCE_LABELS`, `APP_TIMEZONE` (`Europe/Paris`) and
+`FRESHNESS_THRESHOLDS` (`trading_current_max_business_days` 1,
+`trading_aging_max_business_days` 3, `macro_note_recent_max_days` 14,
+`macro_note_aging_max_days` 28, `catchup_gap_business_days` 2). The
+thresholds are read by `core/freshness.py`; nothing in the page hard-codes
+them.
+
 **Markers** — `MARKER_PREFIX = "<<"`, `MARKER_SUFFIX = ">>"`, `BLOCK_STEMS`
 (known stems per kind).
 
@@ -224,10 +253,11 @@ catalogue query from pulling EUR_WEEK rows.
 
 ### core/loaders.py — fetch with cache fallback
 
-`LoadResult` dataclass: `filename, text, source ∈ {cache, github, cache-stale}, fetched_at, error`.
+`LoadResult` dataclass: `filename, text, source ∈ {cache, github, cache-stale}, fetched_at, error, blob_sha`. `fetched_at` is when that copy was downloaded (the cache file's time for a cached copy) — never the time of the run. `blob_sha` is the git blob id of the file, `""` when there is no text.
 
+- `git_blob_sha(data)` — `sha1(b"blob <len>\0" + data)`, the id GitHub shows for a file. Computed locally from the bytes served, so knowing which version of a file is on screen costs no extra request. This is the identifier the Trading briefs cite for the research they read.
 - `_cache_path(filename)` — path under `data/cache/`, with `/` -> `__`.
-- `_read_cache(filename)` / `_write_cache(filename, text)` — silent on OSError.
+- `_read_cache_entry(filename)` → `(text, mtime, blob_sha)`; `_read_cache` wraps it; `_write_cache(filename, text)` — silent on OSError. The cache is written **byte for byte** (`write_bytes`), so a cached copy has the same blob id as the download. Text-mode writes on Windows used to turn every `\r\n` into `\r\r\n`; copies written that way are repaired when read. The text handed to the app has `\n` line endings, as before.
 - `load_file(filename, *, force_refresh=False)` — fresh-cache hit if age < TTL **and** the copy was downloaded in the current refresh generation; else GitHub via `utils.github.fetch_file`; on failure, returns stale cache if any, else error-only LoadResult. A missing file comes back with `error` starting `not found (404)`.
 - `invalidate_cache()` — bumps `_GENERATION`, so the next load of every file goes to GitHub. Called by the sidebar's Refresh button; before it existed a refresh inside the TTL was answered from disk. A counter rather than a timestamp, because file mtimes and `time.time()` do not tick together on Windows. `_FETCHED_IN` records the generation each file was last downloaded in.
 - `load_many(filenames, *, force_refresh=False)` — list comprehension over `load_file`, skipping empty filenames.
@@ -322,6 +352,10 @@ All functions touch `st.*`.
 - `render_release_card(release, *, default_expanded=False, pm_summary=False)` — collapsed-by-default expander showing title, metadata, raw block. `pm_summary=True` (opted in **only** by the Weekly Monitor archive loop) adds one `st.caption` directly under the expander with the release’s three PM texts on hard-broken lines — no labels, no box, small proportional type — readable without expanding. Streamlit cannot place content inside a collapsed expander’s header, so the lines sit immediately below the expander box. A release without the fields renders exactly as before; `render_block` and `render_release_list` do not opt in.
 - `render_release_list(releases, *, empty_message="...", limit=None)` — count caption + list of cards, optionally capped.
 - `render_load_status(results)` — caption with loaded/stale/missing counts.
+- **Research status panel** (Trading tab; presentation only — every date, age and status comes from `core/freshness.py`):
+  - `render_research_status(status)` — the `Research status` expander, open by default, inside a keyed container (`RESEARCH_STATUS_KEY` = `research-status` → CSS class `st-key-research-status`; falls back to a plain container on Streamlit < 1.39). One Markdown table (`research_status_table`): a row per core layer and the retrieval row, with a small coloured dot per status phrase (`:green[●]` ok, `:orange[●]` warn, `:red[●]` alert, `:gray[●]` neutral — Streamlit colour directives, no HTML). Then the attention lines, then a caption saying the retrieval time is not a research date. **LIVE WEEK is never a row.**
+  - `render_research_details(status)` — body of the collapsed section: the optional source's line, the per-file table (`research_files_table`: source, file, retrieved in Paris time, state, version id), each layer's evidence lines, and the limitations.
+  - `_cell(text)` — escapes every Markdown / Streamlit-significant character, so a statement quoted from a research file is shown literally and can add no markup.
 
 ### core/article.py — research text -> safe Markdown
 
@@ -349,10 +383,85 @@ parser is not involved and was not changed).
 - `TradingSection(letter, title, header, role, body)`; `TradingNote.by_role(role)`.
 - Section headers are `A. TITLE` lines (optionally behind `#`–`####`) whose letters ascend and whose title starts with an ALL-CAPS word — so "A. Smith said…" inside a paragraph is not a header. Unlettered ALL-CAPS headings before the spine (PM FLASH) and after it (OPEN RESEARCH GAPS, METHODOLOGY FEEDBACK, … MAINTENANCE RULES) become sections too.
 - `classify_title(title)` — role from the **words in the title** (`_ROLE_RULES`), never from the letter: `flash`, `scenario`, `impulse`, `recent`, `today`, `ahead` (expectations / positioning / thesis / catalyst / looking ahead), `compressed`, `baseline`, `appendix`, else `other`. `READING_ROLES` is the on-page order; `ROLE_TITLES` the display names.
-- `extract_as_of(lines)` → `(label, value_as_written, date_or_None)` from "Last analytical update:", "Initialized and updated:", "Updated:", "As of:", "Initialized:" (first match in that priority). The value is shown as written; the parsed date is not used for display.
+- `extract_as_of(lines)` → `(label, value_as_written, date_or_None)` from `AS_OF:` (the future metadata key), "Last analytical update:", "Initialized and updated:", "Updated:", "As of:", "Initialized:" (first match in that priority). `parse_date` reads `9 December 2026` and ISO `2026-12-09`. The value is quoted as written in the panel's details; the parsed date is the research date the Research status panel ages.
+- `METADATA_KEYS` / `METADATA_LINE_RE` — the forward-compatible `KEY: value` header lines (`AS_OF`, `TIMEZONE`, `CATCHUP_THROUGH`, `MACRO_NOTE_AS_OF`, `MACRO_NOTE_VERSION`, `WEEK_DATA_END`, `WEEK_SOURCE_VERSION`, `LIVE_WEEK_DATA_END`, `LIVE_WEEK_SOURCE_VERSION`, `RESEARCH_STATUS`). Such a line is never taken for an ALL-CAPS section heading. No published file uses them yet.
 - Every non-blank, non-marker source line ends up in `title`, `header_lines` or exactly one section body (pinned by `tests/test_trading.py`). A second `BEGIN/END` block in the file is kept as an "Additional content in this file" section.
 
 File format today (11 files: AUD, BRL, CNH, EUR, GBP, JPY, MXN, NOK, SEK, USD, ZAR): title line, header lines, `PM FLASH` (not in every file), `A. RESEARCH BASELINE & COVERAGE`, `B. MACRO SCENARIO`, `C. MACRO IMPULSE`, `D. RECENT MARKET DYNAMICS`, `E. YESTERDAY / TODAY`, `F. MARKET EXPECTATIONS, POSITIONING & TRADING THESIS`, `G. FORWARD CATALYST MAP`, then unlettered appendices. No file has a "Compressed Week Note" section yet.
+
+### core/freshness.py — research freshness and continuity
+
+Pure module, no Streamlit, no network. Answers, for one scope, "how old is
+each research layer?" and "was the Trading brief built on the latest WEEK and
+Macro Note?", from what the files state. It reuses `core.trading`
+(`parse_trading_note`) and `core.parsers` (`extract_blocks`,
+`extract_macro_note_versions`, `block_data_window`) and adds no parsing of
+WEEK content of its own.
+
+**Three core layers, one optional source.** Trading, Macro Note and Frozen
+WEEK are produced independently and are the only inputs to the panel's rows,
+attention lines and `core_complete`. LIVE WEEK is optional: Trading does its
+own catch-up research (the Dynamic Catch-Up Protocol), so a missing, empty or
+old LIVE file is not a deficiency. `_live_status` fills only
+`ResearchStatus.optional`; a test asserts the rows are byte-identical across
+nine LIVE states.
+
+**Four dates kept apart** — research as-of; coverage (WEEK data-window end,
+Trading's explicit catch-up-through); incorporation; retrieval.
+
+- Time: `paris_utc_offset`, `to_paris`, `paris_today`, `fmt_stamp` —
+  Europe/Paris by the EU rule (last Sunday of March / October, 01:00 UTC);
+  the interpreter has no tz database and no dependency was added.
+  `fmt_date` / `fmt_window` are locale-independent.
+- Prose dates: `scan_dates`, `first_date`, `scan_ranges`. A day and month
+  with no year ("latest block 29 Nov–5 Dec") is resolved against the date of
+  the note citing it (`_infer_year`: not after that date plus a week), and is
+  skipped — not guessed — when there is no such anchor.
+- Ages: `business_days_elapsed` (Mon–Fri, no holiday calendar),
+  `classify_trading_age`, `classify_macro_age`, `trading_freshness` (ages
+  from the catch-up date when it is `catchup_gap_business_days` or more
+  before the as-of date, and says so), `macro_freshness`, `week_age_text`
+  (neutral: a frozen WEEK is never classified stale).
+- `LayerFile` / `layer_file(kind, filename, result, requested=True)` — a
+  loader result with its retrieval `state`: `github`, `cache`, `stale`,
+  `missing` (404), `failed` (network, no copy), `empty`, `not_configured`,
+  `not_requested`.
+- Trading: `read_trading_metadata(note, scope)` → `TradingMeta` (as-of date
+  and text, catch-up-through, `KEY: value` metadata, and a `SourceRef` per
+  cited source). Dates come only from the header lines, the metadata keys and
+  the RESEARCH BASELINE section. `_baseline_ref` reads both layouts in use:
+  `FILE blob <id>; latest block <dates>` and the labelled
+  `File:` / `As-of date:` / `Latest saved data window:` / `GitHub blob:`.
+  `classify_version_id` sorts identifiers into `git-blob`, `date`, `other`;
+  only like is compared with like.
+- Macro Note: `macro_header_dates(text)` (the opening 14 non-empty lines, all
+  spellings in use, Markdown dressing stripped), `describe_macro_version`,
+  `order_macro_versions(blocks)` — **the single ordering, also used by the
+  Macro Notes tab** — and `undated_above_latest`.
+- WEEK: `scope_blocks`, `foreign_block_scopes`, `week_windows`,
+  `latest_week_window` — the furthest DATA WINDOW end, wherever the block
+  sits; unreadable windows are counted and ignored; a block filed under
+  another currency is never used.
+- `assess_incorporation(ref, current, trading)` → `Incorporation(status,
+  tone, evidence, summary)`: **Incorporated** (same git blob, or the cited
+  block is still the latest), **Newer research available**, **Not yet
+  incorporated**, **Newer coverage available**, **Incorporation unverified**,
+  **Unavailable**. A source dated before the Trading brief is never reported
+  as incorporated on that ground.
+- `summarize_retrieval(files)` — the retrieval row: counts by state and the
+  **oldest** download time among the copies shown.
+- `build_research_status(scope, files, today, *, thresholds=None,
+  week_blocks=None, trading_note=None)` → `ResearchStatus(rows, attention,
+  details, optional, limitations, incorporation, core_available, trading,
+  macro_latest, week_latest)`. `week_blocks` / `trading_note` take what the
+  page has already parsed.
+
+Real-file findings behind these rules (Dec 2026 audit): windows span 4 to 43
+days and end on any weekday; `CHF_WEEK.txt` is not newest-first and holds one
+block under `CNH_WEEK` markers; the Trading briefs cite the git blob ids of
+the files they read, which match the current files for both sources in 10 of
+11 briefs (NOK's brief predates `NOK_MACRO_NOTE.txt`); only BRL states an
+explicit catch-up-through date; the four LIVE files are empty.
 
 ### core/theme.py — title, stylesheet, header
 
@@ -365,8 +474,10 @@ Colours and base font: `.streamlit/config.toml` (`base = "light"`, primary
 `#183A61`, background `#F7F8FA`, text `#1F2937`). `assets/style.css` adds
 spacing, heading hierarchy, a 92ch reading measure, URL wrapping, table
 scrolling and two breakpoints (≤1200px: narrower page margins; ≤640px: phone).
-It selects on `data-testid` attributes and ARIA roles only — never Streamlit's
-generated class names, and never on a tag where a role exists: tabs are
+It selects on `data-testid` attributes and ARIA roles — plus one keyed
+container, `.st-key-research-status` (Streamlit's documented hook for styling
+one container), which lets the Research status table wrap on a phone — never
+Streamlit's generated class names, and never on a tag where a role exists: tabs are
 `button[role=tab]` in Streamlit ≤ 1.4x and `div[data-testid=stTab][role=tab]`
 on Streamlit Cloud's newer release, which also dims captions with an extra
 `opacity` (reset in the stylesheet). Check the deployed app after a styling
@@ -457,8 +568,8 @@ Importance, country, theme, date, release-type extraction. Pure module.
 ## tests/ — regression suites
 
 Each suite is a standalone script printing `N ok, M fail` and exiting non-zero
-on failure. Run them all with `py run_tests.py` (29 suites, 1193 assertions,
-currently 0 failures). Individual suites still run directly, but the eleven that
+on failure. Run them all with `py run_tests.py` (31 suites, 1559 assertions,
+currently 0 failures). Individual suites still run directly, but the twelve that
 import `streamlit_app` need the stub on `PYTHONPATH` — use the runner, or
 `-k <name>` to narrow it.
 
@@ -467,14 +578,16 @@ with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 
 - **test_article.py** (57 checks) — `core.article`: marker stripping, ALL-CAPS heading detection and its false positives, escaping of `$` `~` `<` backticks and bare importance flags, URL → link with the domain as label, bullets and numbered lists, hard line breaks vs paragraphs, pipe / aligned tables (header-like first row required), and "no word of the input is lost".
 - **test_trading.py** (61 checks) — `core.trading` on synthetic fixtures shaped like the live files: the full A–G spine with PM FLASH and appendices, an early template with other section names, a spine written with `##` headings and its own compressed section, prose-only / truncated / empty / marker-only / out-of-order / two-block files, `classify_title` on every title seen in the archive, the five "as of" header variants, and a no-line-lost check.
-- **test_trading_page.py** (67 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval stamp (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
+- **test_freshness.py** (198 checks) — `core.freshness` on synthetic fixtures: the core / optional configuration and the Macro Note mappings; Paris time across both DST switches and midnight; prose dates and ranges with and without a year; business days (same day, previous day, Friday → Saturday / Sunday / Monday) and every class boundary; as-of vs catch-up; Macro Note ages; retrieval states and mixed summaries; Trading metadata in both baseline layouts, a brief that reports a source missing, and the future `KEY: value` block; every Macro Note date spelling; latest-version selection (Markdown vs plain, parseable-window trap, file not newest-first, ties, undated notes); latest WEEK window (not first, not last, 31 days, not a Friday, unreadable, another currency's block); fifteen incorporation cases; and the loader (blob id, byte-faithful cache, legacy line-ending repair, refresh inside the TTL, GitHub unreachable).
+- **test_research_status.py** (163 checks) — the panel. Model: a complete scope; nine LIVE WEEK states leaving rows, attention, completeness and incorporation unchanged; newer WEEK, grown archive file, source published after the brief, coverage past the catch-up date, metadata keys; missing / empty / unreachable / not-configured files, unknown, future and invalid dates, stale and mixed retrieval, another currency's block. Page (through the stub): placement after the header and before PM Flash, open panel and collapsed details, exact rows, no LIVE row, no metric cards, no HTML; exactly the three core files requested, LIVE only when its box is ticked; currency switching with no contamination; missing Trading / Macro Note / WEEK; PM scope; Raw text mode; escaping of text quoted from a file; the Macro Notes tab naming the same latest note; and Refresh re-downloading all three core files through the real loader.
+- **test_trading_page.py** (71 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval time read from the Research status panel (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
 - **test_research_rendering.py** (53 checks) — `escape_literals`, `promote_list_labels`, lone numbered titles; the theme files (light base, palette, `data-testid` selectors only, phone breakpoint); `unsafe_allow_html` appearing only twice, both in `core/theme.py`; `to_markdown` escaping HTML; `render_research_text` in article and raw mode; the sidebar switch; and that the only direct `st.code` calls left in the app are the deliberate verbatim views.
 - **test_catalogue.py** (115 lines) — synthetic Australia file; verifies `normalize_release_name` groups CPI/Labour Force correctly and the catalogue picks the latest occurrence per group.
 - **test_catalogue_sources.py** (227 lines, 109 checks) — `sources_for_country` priority order; `country_source_status` classification; commentary-fragment rejection (`_looks_like_commentary_fragment`); end-to-end synthetic block parsing; frozen-wins-over-live dedup.
 - **test_country.py** (83 lines, 19 checks) — country-aliasing word boundaries (US doesn't match BUSINESS, BONUS); `detect_countries`; NFP rule specificity (UK HMRC Payrolls ≠ NFP, real "Non-Farm Payrolls" still matches).
 - **test_dedup.py** (96 lines, 10 checks) — `release_key` matches across files for the same event, differs across dates; `dedup_releases` empty/None safety; catalogue grouping post-dedup; day-header-only blocks emit zero releases.
-- **test_macro_note_display.py** (102 checks) — the Macro Notes presentation change. Pure helpers: marker stripping (2–3 brackets, prose tokens left alone), `_split_compressed_note` on `#`/`##`/whitespace/case variants and five decoys that must not split, head/body split, hard line breaks and flag escaping. End-to-end through the tab (EUR fixture, since CAD has no macro_note configured): Latest shows the note’s own H1, As-of/Horizon on separate lines, PM COMPRESSED NOTE in a bordered container before Full Macro Note, `## ` sections after it, the compressed heading never repeated, no `st.code`, markers invisible, File header once; Previous/Archive keep their expanders and labels; a legacy-only file keeps the synthetic scope heading and invents no compressed block. Section 5 pins the untouched upstream calls; section 6 renders the real cached CAD (all fifteen compressed fields, via the helper) and USD (every legacy version in the cached file, via the tab) when present.
-- **test_macro_notes.py** (203 lines, 27 checks) — `_macro_note_versions` 5-tuple shape and end-date-desc sort; window-less blocks sink to bottom; end-to-end marker-file parsing; Weekly Monitor `index=0` "All weeks" default; Macro Notes scope-aware default; header rendered exactly once in `tab_macro_notes`.
+- **test_macro_note_display.py** (103 checks) — the Macro Notes presentation change. Pure helpers: marker stripping (2–3 brackets, prose tokens left alone), `_split_compressed_note` on `#`/`##`/whitespace/case variants and five decoys that must not split, head/body split, hard line breaks and flag escaping. End-to-end through the tab (EUR fixture): Latest shows the note’s own H1, As-of/Horizon on separate lines, PM COMPRESSED NOTE in a bordered container before Full Macro Note, `## ` sections after it, the compressed heading never repeated, no `st.code`, markers invisible, File header once; Previous/Archive keep their expanders and labels; a legacy-only file keeps the synthetic scope heading and invents no compressed block. Section 5 pins the untouched upstream calls; section 6 renders the real cached CAD (all fifteen compressed fields, via the helper) and USD (via the tab: "Latest note only" must be the note at the top of the cached file, whichever that is — it used to pin an older June note the tab wrongly ranked first) when present.
+- **test_macro_notes.py** (203 lines, 27 checks) — `_macro_note_versions` 5-tuple shape and newest-first sort (by data-window end for notes that state no date of their own); window-less blocks sink to bottom; end-to-end marker-file parsing; Weekly Monitor `index=0` "All weeks" default; Macro Notes scope-aware default; header rendered exactly once in `tab_macro_notes`.
 - **test_normalize.py** (48 lines, 17 checks) — `normalize_release_name` on a battery of titles: generic CPI, institutional CPI variants, U Mich, NY Fed, trimmed mean, HICP, PCE, PPI, import prices, low-confidence fallback.
 - **test_scope_reset.py** (232 lines, 92 checks) — `default_catalogue_country` per scope; `_SCOPE_RESET_KEYS` coverage (clears tab-local, preserves sidebar/global); `_reset_state_for_scope` clears, preserves, pre-seeds catalogue; PM scopes don't seed `cc_country`; `main()` wires `_handle_scope_change` before `st.tabs()`; `_handle_scope_change` short-circuits on unchanged scope.
 - **test_pmi_catalogue.py** (44 checks) — the PMI family and catalogue data loss. Fifteen real archive titles mapping to their distinct canonical names (all staying Growth/High so the "known releases only" filter can't hide them); the generic `PMI` / `ISM` fallbacks surviving; the five July-2026 US PMI releases getting five distinct catalogue keys; and `_catalogue_dedup` keeping both of two same-file releases that still share a key, while still collapsing a cross-file live/frozen pair (frozen winning), an exact duplicate event, and never collapsing period-less releases.

@@ -91,10 +91,38 @@ explicitly:
   (all tabs)" switch, and "Raw source" on the Trading page).
 - Never show one currency's research under another currency, and never fill a
   missing section with invented content: say it is missing.
+- **Research status (Trading tab, `core/freshness.py`).** Each scope has three
+  core research layers - `CCY_TRADING.txt`, `CCY_MACRO_NOTE.txt`,
+  `CCY_WEEK.txt` - and one optional source, `CCY_WEEK_LIVE_MACRO.txt`.
+  - LIVE WEEK is optional. Trading research does not depend on it (Trading
+    has its own Dynamic Catch-Up Protocol). A missing, empty, unconfigured or
+    old LIVE file must never appear as a row of the main panel, never raise a
+    warning, and never change a core status, the completeness of the core
+    layers or the retrieval row. The Trading tab downloads it only when its
+    box is ticked.
+  - Four dates stay separate: research as-of, coverage, incorporation,
+    retrieval. A recently downloaded file is never recent research; an
+    unknown date is `Date unavailable`, never today.
+  - `Incorporated` requires an explicit reference in the Trading file (the
+    git blob id or the block it names, or the metadata keys). A WEEK or Macro
+    Note dated before the Trading brief is not thereby incorporated: report
+    `Incorporation unverified` rather than a false green status.
+  - Dates are read from the files' own statements (header lines, metadata
+    keys, RESEARCH BASELINE, DATA WINDOW) - never from a date that happens to
+    appear in the analysis.
+  - The Macro Notes tab and the panel must use the same ordering function
+    (`order_macro_versions`), so both show the same latest note.
+  - Thresholds and the core / optional lists live in `core/config.py`
+    (`FRESHNESS_THRESHOLDS`, `CORE_RESEARCH_SOURCES`,
+    `OPTIONAL_RESEARCH_SOURCES`), not in the rendering code.
+  - The app never writes metadata into the research repository. The
+    `AS_OF:` / `CATCHUP_THROUGH:` / `..._VERSION:` keys are read if a file
+    has them and are not required.
 - Visual changes: check 1440, 1024, 390 and 360 px in the browser (no
   page-level horizontal scroll) before pushing. Styling lives in
   `.streamlit/config.toml` and `assets/style.css`; select on `data-testid`
-  attributes only.
+  attributes and ARIA roles, or on the `st-key-<key>` class of a keyed
+  container - never on Streamlit's generated class names.
 - Tests use synthetic fixtures. Do not copy real research text into this
   public repository.
 
