@@ -160,7 +160,14 @@ def render(scope, raw_text=False, **state):
 
 
 def section_headings(out):
-    return [m for m in out["markdown"] if m.startswith("### ")]
+    """Titles of the page's sections: the `st.subheader` calls (each carries
+    an in-page anchor), in order."""
+    return [str(c[2][0]) for c in out["calls"] if c[1] == "subheader"]
+
+
+def in_expander(out, text):
+    """True when the call that renders `text` sits inside an expander."""
+    return opened_by(out, text) in out["expanders"]
 
 
 def opened_by(out, text):
@@ -207,11 +214,26 @@ out = render("USD")
 expect("page header names the scope and the brief", out["headers"] == ["USD - Trading Brief"], str(out["headers"]))
 expect("the note's own title is shown", "USD — MACRO TRADING DESK" in out["captions"])
 expect("reading sections appear in order, numbered",
-       section_headings(out) == ["### PM Flash", "### 1. Macro Scenario", "### 2. Macro Impulse",
-                                 "### 3. Recent Developments", "### 4. Yesterday / Today",
-                                 "### 5. Looking Ahead"], str(section_headings(out)))
-expect("each section shows its original header as written",
-       all(h in out["captions"] for h in [
+       section_headings(out) == ["PM Flash", "1. Macro Scenario", "2. Macro Impulse",
+                                 "3. Recent Developments", "4. Yesterday / Today",
+                                 "5. Looking Ahead"], str(section_headings(out)))
+# V2.0 phase 3: the source header is no longer printed under a title that
+# says the same thing ("1. Macro Scenario" / "B. MACRO SCENARIO - 3-6
+# MONTHS"). What the header adds is kept, as written; the header itself
+# stays in the raw source.
+first_lines = [c.split("  \n")[0] for c in out["captions"]]
+expect("each section shows what its original header adds to the title, as written",
+       all(h in first_lines for h in [
+           "3–6 MONTHS", "ROLLING 4–6 WEEKS",
+           "RECENT MARKET DYNAMICS — LAST 3–5 TRADING DAYS", "MARKET TAPE"])
+       and all(h in out["markdown"] for h in [
+           "#### MARKET EXPECTATIONS, POSITIONING & TRADING THESIS",
+           "#### FORWARD CATALYST MAP — PARIS TIME"]), str(first_lines))
+expect("a section title is not printed twice",
+       not any(c.startswith(("B. MACRO SCENARIO", "C. MACRO IMPULSE", "E. YESTERDAY"))
+               for c in out["captions"]))
+expect("every original section header is still in the raw source, letter included",
+       all(h in out["code"][-1] for h in [
            "B. MACRO SCENARIO — 3–6 MONTHS", "C. MACRO IMPULSE — ROLLING 4–6 WEEKS",
            "D. RECENT MARKET DYNAMICS — LAST 3–5 TRADING DAYS",
            "E. YESTERDAY / TODAY — MARKET TAPE",
@@ -222,24 +244,27 @@ order = [out["all_text"].index(t) for t in ["USD-FLASH-TEXT", "USD-SCENARIO-TEXT
                                             "USD-CATALYST-TEXT"]]
 expect("section bodies are rendered in reading order", order == sorted(order), str(order))
 expect("Looking Ahead holds both F and G",
-       out["all_text"].index("### 5. Looking Ahead") < out["all_text"].index("USD-THESIS-TEXT")
+       out["all_text"].index("5. Looking Ahead") < out["all_text"].index("USD-THESIS-TEXT")
        < out["all_text"].index("USD-CATALYST-TEXT"))
 expect("PM Flash sits in its own bordered box",
        opened_by(out, "USD-FLASH-TEXT") == "<container>"
        and any(c[1] == "container" and c[3].get("border") for c in out["calls"]))
 expect("the reading sections are not inside any expander (open by default)",
-       all(opened_by(out, t) == "" for t in ["USD-SCENARIO-TEXT", "USD-CATALYST-TEXT"]))
+       all(opened_by(out, t) is not None and not in_expander(out, t)
+           for t in ["USD-SCENARIO-TEXT", "USD-CATALYST-TEXT"]))
 expect("research text is rendered as an article, with '$' escaped",
        any("USD-FLASH-TEXT job-light expansion at \\$4.25." in m for m in out["markdown"]))
-expect("reference sections are kept, collapsed",
-       all(e in out["expanders"] for e in ["A. RESEARCH BASELINE & COVERAGE", "OPEN RESEARCH GAPS",
-                                           "METHODOLOGY FEEDBACK"])
+METADATA = "Research metadata & audit"
+expect("reference sections are kept, collapsed, under their original headers",
+       METADATA in out["expanders"]
+       and all("#### " + h in out["markdown"] for h in [
+           "A. RESEARCH BASELINE & COVERAGE", "OPEN RESEARCH GAPS", "METHODOLOGY FEEDBACK"])
        and all(c[3].get("expanded") is False for c in out["calls"]
                if c[1] == "expander" and str(c[2][0]) != "Research status"))
-expect("reference bodies are inside their own expanders",
-       opened_by(out, "USD-BASELINE-TEXT") == "A. RESEARCH BASELINE & COVERAGE"
-       and opened_by(out, "USD-GAPS-TEXT") == "OPEN RESEARCH GAPS"
-       and opened_by(out, "USD-METHOD-TEXT") == "METHODOLOGY FEEDBACK")
+expect("reference bodies are inside the collapsed metadata section",
+       opened_by(out, "USD-BASELINE-TEXT") == METADATA
+       and opened_by(out, "USD-GAPS-TEXT") == METADATA
+       and opened_by(out, "USD-METHOD-TEXT") == METADATA)
 expect("no content of the file is missing from the page",
        all(t in out["all_text"] for t in ["USD-FLASH-TEXT", "USD-BASELINE-TEXT", "USD-SCENARIO-TEXT",
                                           "USD-IMPULSE-TEXT", "USD-RECENT-TEXT", "USD-TODAY-TEXT",
@@ -379,10 +404,10 @@ expect("PM / shared scope: explained, nothing loaded or invented",
 put("SEK_TRADING.txt", TEMPLATE)
 alt = render("SEK")
 expect("different structure: only the sections that exist, numbered from 1",
-       section_headings(alt) == ["### 1. Recent Developments", "### 2. Looking Ahead",
-                                 "### B. MACRO CATCH-UP"], str(section_headings(alt)))
+       section_headings(alt) == ["1. Recent Developments", "2. Looking Ahead",
+                                 "B. MACRO CATCH-UP"], str(section_headings(alt)))
 expect("different structure: an unrecognised section is shown open under its own title",
-       opened_by(alt, "SEK-CATCHUP-TEXT") == "")
+       opened_by(alt, "SEK-CATCHUP-TEXT") is not None and not in_expander(alt, "SEK-CATCHUP-TEXT"))
 expect("different structure: the file's own compressed note is used, not the WEEK file's",
        "Compressed Week Note" in alt["expanders"]
        and opened_by(alt, "SEK-OWN-COMPRESSED-TEXT") == "Compressed Week Note")

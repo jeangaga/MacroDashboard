@@ -7,6 +7,7 @@ from typing import Iterable, Optional
 import streamlit as st
 
 from core.article import escape_literals, to_markdown
+from core.event_format import trading_markdown
 from core.config import IMPORTANCE_LABELS
 from core.loaders import LoadResult
 from core.parsers import Block, Release
@@ -37,6 +38,25 @@ def render_research_text(text, *, empty="(no content)"):
         st.code(text or empty, language="text", wrap_lines=True)
         return
     body = to_markdown(text or "")
+    if body:
+        st.markdown(body)
+    else:
+        st.caption(empty)
+
+
+def render_trading_text(text, role, *, empty="(no content)"):
+    """Show one section of a Trading Brief.
+
+    Same contract as `render_research_text` - an article by default, the
+    stored text verbatim when the "Raw text" switch is on - with the Trading
+    page's presentation structure on top: dated events, analytical labels and
+    the file's own importance flags (`core.event_format.trading_markdown`).
+    Markdown only, no HTML; the text itself is never changed.
+    """
+    if raw_text_mode():
+        st.code(text or empty, language="text", wrap_lines=True)
+        return
+    body = trading_markdown(text or "", role)
     if body:
         st.markdown(body)
     else:
@@ -305,15 +325,18 @@ def research_files_table(status):
 RESEARCH_STATUS_KEY = "research-status"
 
 
-def _keyed_container(key):
-    """A container that carries the CSS class `st-key-<key>`, which is how
-    assets/style.css lets the panel's table wrap on a phone. Streamlit before
-    1.39 has no `key` argument; the panel then simply keeps the default table
-    behaviour (it scrolls inside its own box)."""
+def keyed_container(key, **kwargs):
+    """A container that carries the CSS class `st-key-<key>`, the hook
+    assets/style.css uses to style one part of a page (the Research status
+    table, the Trading brief). Streamlit before 1.39 has no `key` argument;
+    the content is then shown with the default styling."""
     try:
-        return st.container(key=key)
+        return st.container(key=key, **kwargs)
     except TypeError:
-        return st.container()
+        return st.container(**kwargs)
+
+
+_keyed_container = keyed_container
 
 
 def render_research_status(status):

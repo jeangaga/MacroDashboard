@@ -2,8 +2,9 @@
  *
  * Colours and fonts come from .streamlit/config.toml; this sheet only refines
  * spacing, typography and reading width. It is deliberately small:
- *   - selectors use Streamlit's data-testid attributes and ARIA roles, never
- *     generated class names, so a Streamlit upgrade cannot silently break it;
+ *   - selectors use Streamlit's data-testid attributes, ARIA roles and the
+ *     st-key-<key> class of a keyed container, never generated class names,
+ *     so a Streamlit upgrade cannot silently break it;
  *   - if a selector ever stops matching, the page falls back to the plain
  *     themed Streamlit look. Nothing here is needed for the app to work.
  * Widths are relative (ch, rem, %) so the same rules serve a laptop and a phone.
@@ -195,6 +196,125 @@
   color: var(--mtd-navy);
 }
 
+/* --- Trading brief ---------------------------------------------------------
+   Everything below is scoped to the Trading page through the classes of its
+   keyed containers (st-key-trading-nav / -brief / -flash), so the five
+   research tabs keep the rules above unchanged.
+
+   Hierarchy, top down:
+     h3  main section ("1. Macro Scenario")            ~21px, rule above
+     h4  sub-heading written in the file (CAPS)        ~13px caps, as elsewhere
+     h5  analytical label ("Growth", "Policy")         ~16.5px
+     p   event line: date chip + bold title + stars    ~15px
+     p   commentary                                    ~15px, 1.6 line height
+   Dates are inline code spans in the Markdown: restyled here into small
+   navy chips, upper-cased by CSS only - the text in the page stays as the
+   file wrote it. */
+.st-key-trading-nav [data-testid="stMarkdownContainer"] p {
+  max-width: none;
+  font-size: 0.86rem;
+  line-height: 1.9;
+  color: var(--mtd-muted);
+  margin-bottom: 0.2rem;
+}
+.st-key-trading-nav [data-testid="stMarkdownContainer"] a {
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 0.15rem 0.1rem;
+}
+.st-key-trading-nav [data-testid="stMarkdownContainer"] a:hover {
+  text-decoration: underline;
+}
+
+.st-key-trading-brief h3 {
+  font-size: 1.32rem;
+  font-weight: 700;
+  line-height: 1.3;
+  margin-top: 1.1rem;
+  padding: 1rem 0 0.2rem 0;
+  border-top: 1px solid var(--mtd-border);
+  scroll-margin-top: 4.5rem;        /* a section link lands below the top bar */
+}
+.st-key-trading-flash h3 {
+  margin-top: 0;
+  padding-top: 0.1rem;
+  border-top: 0;
+  font-size: 1.12rem;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] h4 {
+  padding: 1.15rem 0 0.3rem 0;
+  border-bottom: 1px solid var(--mtd-border);
+  margin-bottom: 0.45rem;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] h5 {
+  color: var(--mtd-navy);
+  font-size: 1.03rem;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: 0;
+  padding: 0.75rem 0 0.15rem 0;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] p,
+.st-key-trading-brief [data-testid="stMarkdownContainer"] li {
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] p,
+.st-key-trading-brief [data-testid="stMarkdownContainer"] ul,
+.st-key-trading-brief [data-testid="stMarkdownContainer"] ol {
+  max-width: 104ch;                 /* wider than the research tabs' 92ch */
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] p {
+  margin-bottom: 0.7rem;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] strong {
+  color: #111827;
+  font-weight: 650;
+}
+/* Date chip. */
+.st-key-trading-brief [data-testid="stMarkdownContainer"] p > code,
+.st-key-trading-brief [data-testid="stMarkdownContainer"] li > code {
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--mtd-navy);
+  background: #E6EDF5;
+  border-radius: 3px;
+  padding: 0.1rem 0.42rem;
+  margin-right: 0.15rem;
+  white-space: nowrap;
+}
+/* Tables: figures keep one line; a commentary cell wraps instead of pushing
+   the table sideways. The table still scrolls inside its own box if needed. */
+.st-key-trading-brief [data-testid="stMarkdownContainer"] th {
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  border-bottom: 2px solid #CBD5E1;
+  white-space: nowrap;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] td {
+  white-space: normal;
+  overflow-wrap: normal;            /* wrap between words only: a figure  */
+  word-break: normal;               /* or a date is never cut in two      */
+  max-width: 52ch;
+  vertical-align: top;
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] td:first-child {
+  min-width: 4.4em;                 /* "29 Dec" stays on one line; a long   */
+  font-weight: 600;                 /* first cell wraps like any other      */
+}
+.st-key-trading-brief [data-testid="stMarkdownContainer"] tr:hover td {
+  background: #F8FAFC;
+}
+.st-key-trading-brief [data-testid="stCaptionContainer"] p {
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+}
+
 /* --- Small laptops and tablets: give the text the room, not the margins --- */
 @media (max-width: 1200px) {
   [data-testid="stMainBlockContainer"] {
@@ -239,6 +359,16 @@
   [data-testid="stCode"] pre,
   [data-testid="stMarkdownContainer"] pre {
     font-size: 0.76rem;
+  }
+  .st-key-trading-brief h3 {
+    font-size: 1.15rem;
+  }
+  .st-key-trading-brief [data-testid="stMarkdownContainer"] p,
+  .st-key-trading-brief [data-testid="stMarkdownContainer"] li {
+    font-size: 0.97rem;
+  }
+  .st-key-trading-brief [data-testid="stMarkdownContainer"] td {
+    max-width: 34ch;
   }
   /* Research status panel (Trading tab): its three columns wrap inside the
      panel, so the status is readable without scrolling the table sideways.

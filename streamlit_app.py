@@ -114,7 +114,13 @@ from core.config import (
     default_catalogue_country,
     sources_for_country,
 )
-from core.article import escape_inline, escape_literals, promote_list_labels, to_markdown
+from core.article import (
+    escape_inline,
+    escape_literals,
+    guard_prose_line,
+    promote_list_labels,
+    to_markdown,
+)
 from core.freshness import (
     KIND_LIVE,
     KIND_MACRO,
@@ -159,11 +165,13 @@ from core.render import (
     render_release_card,
     RAW_TEXT_KEY,
     RESEARCH_DETAILS_TITLE,
+    keyed_container,
     raw_text_mode,
     render_release_list,
     render_research_details,
     render_research_status,
     render_research_text,
+    render_trading_text,
     render_week_note_sections,
     render_week_summary,
     source_badge,
@@ -172,13 +180,18 @@ from core.search import filter_releases
 from core.theme import APP_TITLE, apply_theme, page_header
 from core.trading import (
     READING_ROLES,
+    ROLE_AHEAD,
+    ROLE_ANCHORS,
     ROLE_APPENDIX,
     ROLE_BASELINE,
     ROLE_COMPRESSED,
     ROLE_FLASH,
     ROLE_OTHER,
     ROLE_TITLES,
+    ROLE_TODAY,
+    header_summary,
     parse_trading_note,
+    section_subtitle,
     trading_filename,
 )
 from utils.text import parse_release_date
@@ -418,12 +431,94 @@ def _render_trading_research_status(scope, status):
 
 
 def _render_trading_body(section):
-    """One section's text: an article, or the stored text when the sidebar's
-    "Raw text" switch is on. An empty section says so."""
+    """One section's text: an article structured for the section's role, or
+    the stored text when the sidebar's "Raw text" switch is on. An empty
+    section says so."""
     if not (section.body or "").strip():
         st.caption("This section is empty in the source file.")
         return
-    render_research_text(section.body)
+    render_trading_text(section.body, section.role)
+
+
+# CSS hooks (st-key-<key>) of the Trading page: the section links and the brief.
+TRADING_NAV_KEY = "trading-nav"
+TRADING_BRIEF_KEY = "trading-brief"
+TRADING_FLASH_KEY = "trading-flash"
+TRADING_METADATA_TITLE = "Research metadata & audit"
+
+
+def _trading_nav(note):
+    """[(title, anchor)] of the reading sections this brief actually has."""
+    roles = ([ROLE_FLASH] if note.by_role(ROLE_FLASH) else []) + [
+        role for role in READING_ROLES if note.by_role(role)]
+    return [(ROLE_TITLES[role], ROLE_ANCHORS[role]) for role in roles]
+
+
+def _render_trading_nav(note):
+    """Section links under the Research status panel.
+
+    Plain in-page links to the section headings' anchors: a click scrolls the
+    browser and nothing else - no rerun, no download, no change of currency.
+    The anchors are the same for every currency, so the links always point at
+    the brief on screen.
+    """
+    links = _trading_nav(note)
+    if len(links) < 2:
+        return
+    with keyed_container(TRADING_NAV_KEY):
+        st.markdown(" \u00b7 ".join(f"[{title}](#{anchor})" for title, anchor in links))
+
+
+def _render_trading_header(note, summary):
+    """The two or three lines that stay visible above the brief: the research
+    date as written, the horizon line, and any line in which the file states
+    a limit on its own reliability. The full header is in the metadata
+    section at the foot of the page."""
+    bits = []
+    if note.as_of:
+        bits.append(f"**Research as of:** {escape_inline(note.as_of)}")
+    if summary.horizon:
+        bits.append(escape_inline(summary.horizon))
+    if bits:
+        st.caption("  \n".join(bits))
+    for line in summary.caveats:
+        st.caption(escape_inline(line))
+
+
+def _render_trading_metadata(note, filename, sections):
+    """Collapsed reference material: the file's header exactly as written,
+    where the technical details are, and the baseline / appendix sections."""
+    with st.expander(TRADING_METADATA_TITLE, expanded=False):
+        if note.header_lines:
+            st.markdown("#### Header of the file, as written")
+            st.markdown("  \n".join(
+                guard_prose_line(escape_inline(ln)) for ln in note.header_lines))
+        st.caption(
+            f"Source file: `{filename}`. Research dates, file versions and "
+            "retrieval times are in Research status and its technical details, "
+            "at the top of this page."
+        )
+        st.caption(
+            "Shown as written in the source file. The sidebar's View, Importance "
+            "and Time window filters apply to the research pages, not to this brief."
+        )
+        for s in sections:
+            st.markdown("#### " + escape_inline(s.header))
+            _render_trading_body(s)
+
+
+def _cutoff_note(role, note):
+    """A reminder that a dated section speaks as of the research cutoff, not
+    as of the day the page is opened. "" when the file states no date."""
+    if not note.as_of:
+        return ""
+    when = escape_inline(note.as_of)
+    if role == ROLE_TODAY:
+        return f"Market tape as of the research cutoff: {when}"
+    if role == ROLE_AHEAD:
+        return (f"Outlook as of the research cutoff: {when}. Dates listed may "
+                "have passed since; their outcomes are not shown here.")
+    return ""
 
 
 def tab_trading(state):
@@ -475,16 +570,10 @@ def tab_trading(state):
             f"retrieved. {result.error}"
         )
 
-    # The research date, the source file and the retrieval time are in the
-    # Research status panel above. What follows is the note's own header.
-    if note.header_lines:
-        # The note's own header lines, verbatim (status, cutoffs, windows).
-        st.caption("  \n".join(escape_inline(ln) for ln in note.header_lines))
-
-    st.caption(
-        "Shown as written in the source file. The sidebar's View, Importance "
-        "and Time window filters apply to the research pages, not to this brief."
-    )
+    # Research dates, the source file and the retrieval time are in the
+    # Research status panel above. Here: the research date and horizon as the
+    # file writes them, and any caveat it states about itself.
+    _render_trading_header(note, header_summary(note))
 
     if not note.structured:
         st.info(
@@ -492,30 +581,48 @@ def tab_trading(state):
             "note is shown as written."
         )
         render_research_text(note.text)
+        _render_trading_metadata(note, filename, [])
     else:
-        flash = note.by_role(ROLE_FLASH)
-        if flash:
-            with st.container(border=True):
-                for s in flash:
-                    st.markdown(f"### {ROLE_TITLES[ROLE_FLASH]}")
+        _render_trading_nav(note)
+
+        with keyed_container(TRADING_BRIEF_KEY):
+            flash = note.by_role(ROLE_FLASH)
+            if flash:
+                with keyed_container(TRADING_FLASH_KEY, border=True):
+                    st.subheader(ROLE_TITLES[ROLE_FLASH], anchor=ROLE_ANCHORS[ROLE_FLASH])
+                    for s in flash:
+                        _render_trading_body(s)
+
+            number = 0
+            for role in READING_ROLES:
+                sections = note.by_role(role)
+                if not sections:
+                    continue
+                number += 1
+                st.subheader(f"{number}. {ROLE_TITLES[role]}", anchor=ROLE_ANCHORS[role])
+                # Under the display title, only what the source header adds
+                # to it ("3-6 MONTHS"); the header itself is in Raw source.
+                lines = []
+                if len(sections) == 1:
+                    subtitle = section_subtitle(sections[0])
+                    if subtitle:
+                        lines.append(escape_inline(subtitle))
+                cutoff = _cutoff_note(role, note)
+                if cutoff:
+                    lines.append(cutoff)
+                if lines:
+                    st.caption("  \n".join(lines))
+                for s in sections:
+                    if len(sections) > 1:
+                        st.markdown("#### " + escape_inline(s.title))
                     _render_trading_body(s)
 
-        number = 0
-        for role in READING_ROLES:
-            sections = note.by_role(role)
-            if not sections:
-                continue
-            number += 1
-            st.markdown(f"### {number}. {ROLE_TITLES[role]}")
-            for s in sections:
-                st.caption(s.header)
+            # Sections the layout does not recognise are still part of the
+            # note: shown open, under their own titles, after the reading
+            # sections.
+            for s in note.by_role(ROLE_OTHER):
+                st.subheader(escape_inline(s.header))
                 _render_trading_body(s)
-
-        # Sections the layout does not recognise are still part of the note:
-        # shown open, under their own titles, after the reading sections.
-        for s in note.by_role(ROLE_OTHER):
-            st.markdown(f"### {escape_inline(s.header)}")
-            _render_trading_body(s)
 
         # Compressed Week Note: the Trading file's own if it has one, else the
         # newest compressed note of the scope's WEEK file, labelled as such.
@@ -541,10 +648,10 @@ def tab_trading(state):
                     else:
                         st.markdown(to_markdown(body, min_heading_level=4))
 
-        # Reference material: kept, collapsed.
-        for s in note.by_role(ROLE_BASELINE) + note.by_role(ROLE_APPENDIX):
-            with st.expander(s.header, expanded=False):
-                _render_trading_body(s)
+        # Reference material: the file's header and its baseline / appendix
+        # sections, kept in full, collapsed.
+        _render_trading_metadata(
+            note, filename, note.by_role(ROLE_BASELINE) + note.by_role(ROLE_APPENDIX))
 
     with st.expander(f"Raw source  -  {filename}", expanded=False):
         st.caption("The file exactly as stored, for verification.")

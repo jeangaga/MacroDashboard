@@ -188,9 +188,10 @@ direct = re.findall(r"st\.code\(([a-z_.]+)", app_src)
 expect("streamlit_app: direct st.code only for raw source, raw recap (x2), raw note and export",
        sorted(direct) == ["body", "body", "export_text", "result.text", "text"], str(sorted(direct)))
 import core.render as render_mod  # noqa: E402
-expect("core.render: a single st.code call, inside render_research_text",
-       inspect.getsource(render_mod).count("st.code(") == 1
-       and "st.code(" in inspect.getsource(render_research_text))
+expect("core.render: st.code only in the two text helpers (raw-text mode)",
+       inspect.getsource(render_mod).count("st.code(") == 2
+       and "st.code(" in inspect.getsource(render_research_text)
+       and "st.code(" in inspect.getsource(render_mod.render_trading_text))
 
 main_src = inspect.getsource(streamlit_app.main)
 expect("main() applies the theme before rendering the header",

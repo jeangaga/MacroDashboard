@@ -559,7 +559,7 @@ out = render("USD")
 i_header = position(out, "header", "USD - Trading Brief")
 i_panel = position(out, "expander", PANEL)
 i_details = position(out, "expander", DETAILS)
-i_flash = position(out, "markdown", "### PM Flash")
+i_flash = position(out, "subheader", "PM Flash")
 expect("the panel comes after the asset header and before PM Flash",
        0 <= i_header < i_panel < i_details < i_flash, f"{i_header} {i_panel} {i_details} {i_flash}")
 expect("only the note's own title sits between the header and the panel",
@@ -574,7 +574,7 @@ expect("optional sources and technical details are collapsed by default", (DETAI
 expect("the status table is inside the panel", box_of(out, "markdown", "| Research status |") == PANEL)
 expect("the per-file table is inside the collapsed section", box_of(out, "markdown", "| Source | File |") == DETAILS)
 expect("PM Flash is still in its own box, outside the panel",
-       box_of(out, "markdown", "### PM Flash") == "<container>")
+       box_of(out, "subheader", "PM Flash") == "<container>")
 
 r = rows(out)
 expect("three core rows and the retrieval row, in order",
@@ -609,8 +609,8 @@ expect("technical section: limitations", "**Limitations**" in out["markdown"]
 expect("the old three-fact header row is gone (no duplicate retrieval metadata)",
        not any(c in out["captions"] for c in ("Research as of", "Source file", "Retrieved from GitHub")))
 expect("the brief itself is unchanged below the panel",
-       [m for m in out["markdown"] if m.startswith("### ")]
-       == ["### PM Flash", "### 1. Macro Scenario", "### 2. Looking Ahead"]
+       [str(c[2][0]) for c in out["calls"] if c[1] == "subheader"]
+       == ["PM Flash", "1. Macro Scenario", "2. Looking Ahead"]
        and "USD-SCENARIO-TEXT" in out["all_text"])
 expect("the raw source is still the file exactly as stored",
        out["code"][-1] == USD_TRADING and any(t.startswith("Raw source  -  USD_TRADING.txt") for t, _e in out["expanders"]))
@@ -718,7 +718,7 @@ expect("missing Trading file: the panel is followed by the existing availability
        len(cad["info"]) == 1 and "No Trading Brief has been published for **CAD** yet" in cad["info"][0]
        and position(cad, "expander", DETAILS) < position(cad, "info", "No Trading Brief"))
 expect("missing Trading file: no brief, no raw view, nothing invented",
-       not any(m.startswith("### ") for m in cad["markdown"]) and cad["code"] == [])
+       not any(c[1] == "subheader" for c in cad["calls"]) and cad["code"] == [])
 
 krw_scope = next(sc for sc, cfg in SCOPE_FILES.items()
                  if sc not in PM_SCOPES and not cfg.get("macro_note") and cfg.get("frozen_week"))
