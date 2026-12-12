@@ -75,6 +75,29 @@ explicitly:
 - the commit is pushed to GitHub;
 - local `main` and `origin/main` are verified identical.
 
+## Application rules that must survive every change
+
+- The app is **read-only over the research repository**
+  (`jeangaga/mon-mini-chat-bot`, `notes/`). Never modify, regenerate or delete
+  research files there. No LLM calls and no generated analysis inside the app.
+- **Do not change `core/parsers.py` behaviour** (the WEEK A–I parser) unless a
+  demonstrated bug requires it. The Trading files have their own parser,
+  `core/trading.py`.
+- **Research text is never rendered as HTML.** It goes through
+  `core/article.py` (Markdown only) and `core.render.render_research_text`.
+  `unsafe_allow_html=True` is allowed only in `core/theme.py`, for the static
+  stylesheet and header; a test enforces this.
+- Every research block must keep a **raw-text view** (the sidebar's "Raw text
+  (all tabs)" switch, and "Raw source" on the Trading page).
+- Never show one currency's research under another currency, and never fill a
+  missing section with invented content: say it is missing.
+- Visual changes: check 1440, 1024, 390 and 360 px in the browser (no
+  page-level horizontal scroll) before pushing. Styling lives in
+  `.streamlit/config.toml` and `assets/style.css`; select on `data-testid`
+  attributes only.
+- Tests use synthetic fixtures. Do not copy real research text into this
+  public repository.
+
 ## Security (the repository is public)
 
 - Never commit API keys, credentials, `.env` files, Streamlit secrets

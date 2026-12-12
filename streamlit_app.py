@@ -26,7 +26,7 @@ from core.config import (
     default_catalogue_country,
     sources_for_country,
 )
-from core.article import escape_inline, to_markdown
+from core.article import escape_inline, escape_literals, promote_list_labels, to_markdown
 from core.loaders import LoadResult, invalidate_cache, load_file, load_many
 from core.normalize import (
     catalogue_key,
@@ -56,12 +56,16 @@ from core.render import (
     render_central_bank_tape,
     render_load_status,
     render_release_card,
+    RAW_TEXT_KEY,
+    raw_text_mode,
     render_release_list,
+    render_research_text,
     render_week_note_sections,
     render_week_summary,
     source_badge,
 )
 from core.search import filter_releases
+from core.theme import APP_TITLE, apply_theme, page_header
 from core.trading import (
     READING_ROLES,
     ROLE_APPENDIX,
@@ -76,7 +80,7 @@ from core.trading import (
 from utils.text import parse_release_date
 
 st.set_page_config(
-    page_title="Macro FX Feed Dashboard",
+    page_title=APP_TITLE,
     page_icon=":chart_with_upwards_trend:",
     layout="wide",
 )
@@ -127,7 +131,7 @@ def _view_display(view_key):
 
 
 def sidebar():
-    st.sidebar.title("Macro FX Feed")
+    st.sidebar.title(APP_TITLE)
     st.sidebar.caption(f"Source: `{GITHUB_OWNER}/{GITHUB_REPO}` @ `{GITHUB_BRANCH}`")
 
     st.sidebar.subheader("Scope")
@@ -187,6 +191,13 @@ def sidebar():
     )
 
     st.sidebar.divider()
+    st.sidebar.toggle(
+        "Raw text (all tabs)",
+        value=False,
+        key=RAW_TEXT_KEY,
+        help="Show research text exactly as stored, in a monospace block, "
+             "instead of the formatted article view. Applies to every tab.",
+    )
     if st.sidebar.button("Refresh from GitHub", use_container_width=True, key="sb_refresh"):
         st.session_state["refresh_token"] = _refresh_token() + 1
         invalidate_cache()
@@ -262,12 +273,12 @@ def _latest_compressed_week_note(scope):
 
 
 def _render_trading_body(section):
-    """One section's text, as an article. An empty section says so."""
-    body = to_markdown(section.body)
-    if body:
-        st.markdown(body)
-    else:
+    """One section's text: an article, or the stored text when the sidebar's
+    "Raw text" switch is on. An empty section says so."""
+    if not (section.body or "").strip():
         st.caption("This section is empty in the source file.")
+        return
+    render_research_text(section.body)
 
 
 def tab_trading(state):
@@ -339,7 +350,7 @@ def tab_trading(state):
             "This file does not use the lettered section layout, so the full "
             "note is shown as written."
         )
-        st.markdown(to_markdown(note.text))
+        render_research_text(note.text)
     else:
         flash = note.by_role(ROLE_FLASH)
         if flash:
@@ -384,7 +395,10 @@ def tab_trading(state):
                         f"From `{week_file}`, the latest finalized week. The "
                         "Trading file has no compressed note of its own."
                     )
-                    st.markdown(to_markdown(body, min_heading_level=4))
+                    if raw_text_mode():
+                        st.code(body, language="text", wrap_lines=True)
+                    else:
+                        st.markdown(to_markdown(body, min_heading_level=4))
 
         # Reference material: kept, collapsed.
         for s in note.by_role(ROLE_BASELINE) + note.by_role(ROLE_APPENDIX):
@@ -425,9 +439,11 @@ def _escape_importance_flags(text):
     """
     if not text:
         return text
-    return _IMPORTANCE_FLAG_RE.sub(
+    # Also escape '$' and '~': a pair of either in one paragraph would be
+    # typeset as LaTeX / struck through and garble the figures between them.
+    return escape_literals(_IMPORTANCE_FLAG_RE.sub(
         lambda m: "\\" + "\\".join(m.group(1)), text
-    )
+    ))
 
 
 def _recap_entries(blocks):
@@ -552,6 +568,7 @@ def tab_week_recap(state):
         help="Show the note exactly as stored, markdown syntax and all. "
              "Off renders it as written.",
     )
+    raw = raw or raw_text_mode()      # the sidebar switch covers every tab
 
     shown = with_note[:count]
 
@@ -594,7 +611,7 @@ def tab_week_recap(state):
         elif raw:
             st.code(body, language="text", wrap_lines=True)
         else:
-            st.markdown(_escape_importance_flags(body))
+            st.markdown(promote_list_labels(_escape_importance_flags(body)))
         if i < len(shown) - 1:
             st.divider()
 
@@ -996,7 +1013,7 @@ def tab_macro_synthesis(state):
             if syn["synthesis"]:
                 any_syn = True
                 st.markdown(f"**{_wk(e)}**")
-                st.code(syn["synthesis"], language="text", wrap_lines=True)
+                render_research_text(syn["synthesis"])
         if not any_syn:
             st.caption("No synthesis prose in the selected weeks.")
 
@@ -1015,7 +1032,7 @@ def tab_macro_synthesis(state):
             for e, (name, glyph, evidence) in rows:
                 st.markdown(f"**{_wk(e)}**")
                 body = f"{name}: {glyph}\n{evidence}".rstrip()
-                st.code(body, language="text", wrap_lines=True)
+                render_research_text(body)
 
     # 3) KEY RELEASES TO DIG INTO across weeks (newest-first). The section
     #    name carries the count ("3 KEY RELEASES" / "5 KEY RELEASES"); use the
@@ -1030,7 +1047,7 @@ def tab_macro_synthesis(state):
         with st.expander(kr_label, expanded=False):
             for e, syn in kr_rows:
                 st.markdown(f"**{_wk(e)}**")
-                st.code(syn["key_releases"], language="text", wrap_lines=True)
+                render_research_text(syn["key_releases"])
 
 
 _MACRO_NOTE_VIEWS = ["Latest note only", "Previous notes", "All notes archive"]
@@ -1220,6 +1237,11 @@ def _render_macro_note_content(text):
     full, compressed = _split_compressed_note(text)
     if not full and not compressed:
         st.info("This note version is empty.")
+        return
+
+    if raw_text_mode():
+        # Sidebar "Raw text": the stored version, verbatim and in file order.
+        st.code(text, language="text", wrap_lines=True)
         return
 
     if compressed:
@@ -1670,14 +1692,14 @@ def tab_country_release_catalogue():
             st.markdown(f"**Latest**  -  {rels[0].date_str or 'no date'}  -  `{rels[0].importance or '?'}`")
             st.caption(f"Original title: {rels[0].title}  |  File: `{rels[0].source_file}`")
             if rels[0].raw_block:
-                st.code(rels[0].raw_block, language="text", wrap_lines=True)
+                render_research_text(rels[0].raw_block)
             else:
                 st.warning("raw block unavailable")
         with c2:
             st.markdown(f"**Previous**  -  {rels[1].date_str or 'no date'}  -  `{rels[1].importance or '?'}`")
             st.caption(f"Original title: {rels[1].title}  |  File: `{rels[1].source_file}`")
             if rels[1].raw_block:
-                st.code(rels[1].raw_block, language="text", wrap_lines=True)
+                render_research_text(rels[1].raw_block)
             else:
                 st.warning("raw block unavailable")
         if len(rels) > 2:
@@ -1687,7 +1709,7 @@ def tab_country_release_catalogue():
                 with st.expander(label, expanded=False):
                     st.caption(f"File: `{r.source_file}`  |  Scope: `{r.region or '-'}`")
                     if r.raw_block:
-                        st.code(r.raw_block, language="text", wrap_lines=True)
+                        render_research_text(r.raw_block)
                     else:
                         st.warning("raw block unavailable")
         return
@@ -1699,7 +1721,7 @@ def tab_country_release_catalogue():
     with st.expander(latest_label, expanded=False):
         st.caption(f"File: `{latest.source_file}`  |  Scope: `{latest.region or '-'}`")
         if latest.raw_block:
-            st.code(latest.raw_block, language="text", wrap_lines=True)
+            render_research_text(latest.raw_block)
         else:
             st.warning("raw block unavailable")
 
@@ -1710,7 +1732,7 @@ def tab_country_release_catalogue():
             with st.expander(label, expanded=False):
                 st.caption(f"File: `{r.source_file}`  |  Scope: `{r.region or '-'}`")
                 if r.raw_block:
-                    st.code(r.raw_block, language="text", wrap_lines=True)
+                    render_research_text(r.raw_block)
                 else:
                     st.warning("raw block unavailable")
     else:
@@ -1821,12 +1843,9 @@ def main():
     # widget state and re-derives defaults from the new scope.
     _handle_scope_change(state["scope"])
 
-    head = st.columns([3, 1])
-    head[0].title("Macro FX Feed Dashboard")
-    head[0].caption(
-        "Structured macro terminal over the GitHub-hosted archive. "
-        "The selected scope drives every tab."
-    )
+    apply_theme()
+    head = st.columns([2, 1])
+    page_header(head[0])
     _header_scope_picker(head[1], state["scope"])
     st.caption(f"Current scope: `{state['scope']}`")
 

@@ -6,10 +6,41 @@ from typing import Iterable, Optional
 
 import streamlit as st
 
+from core.article import escape_literals, to_markdown
 from core.config import IMPORTANCE_LABELS
 from core.loaders import LoadResult
 from core.parsers import Block, Release
 from utils.text import collapse_blank_lines, importance_rank
+
+
+# Session key of the sidebar's "Raw text" switch.
+RAW_TEXT_KEY = "sb_raw_text"
+
+
+def raw_text_mode():
+    """True when the reader asked for research text exactly as stored."""
+    try:
+        return bool(st.session_state.get(RAW_TEXT_KEY, False))
+    except Exception:
+        return False
+
+
+def render_research_text(text, *, empty="(no content)"):
+    """Show a piece of research text.
+
+    Default: as an article -- headings, paragraphs, lists, tables and links,
+    converted by `core.article.to_markdown`, which adds or escapes markup and
+    never drops or rewrites content. With the sidebar's "Raw text" switch on:
+    the stored text verbatim in a monospace block, as the app showed it before.
+    """
+    if raw_text_mode():
+        st.code(text or empty, language="text", wrap_lines=True)
+        return
+    body = to_markdown(text or "")
+    if body:
+        st.markdown(body)
+    else:
+        st.caption(empty)
 
 
 def source_badge(result):
@@ -42,7 +73,7 @@ def render_block(block, *, min_importance=None, levels=None):
     st.markdown(header)
 
     if not levels and not min_importance:
-        st.code(collapse_blank_lines(block.raw_text), language="text", wrap_lines=True)
+        render_research_text(collapse_blank_lines(block.raw_text))
         return
 
     from core.parsers import extract_releases
@@ -91,7 +122,7 @@ def render_release_card(release, *, default_expanded=False, pm_summary=False):
         meta_cols[2].caption(
             "Themes: " + (", ".join(release.themes) if release.themes else "-")
         )
-        st.code(release.raw_block, language="text", wrap_lines=True)
+        render_research_text(release.raw_block)
 
     if pm_summary:
         from core.parsers import extract_pm_summary
@@ -100,7 +131,9 @@ def render_release_card(release, *, default_expanded=False, pm_summary=False):
         if lines:
             # One caption, hard line breaks between the three texts: small
             # proportional type, no box, minimal spacing. Labels are not shown.
-            st.caption("  \n".join(lines))
+            # '$' and '~' are escaped: "$105bn versus $108bn" would otherwise be
+            # typeset as LaTeX and the figures run together.
+            st.caption("  \n".join(escape_literals(ln) for ln in lines))
 
 
 def render_central_bank_tape(tape_text, releases=None, *, default_expanded=False):
@@ -119,8 +152,7 @@ def render_central_bank_tape(tape_text, releases=None, *, default_expanded=False
             speakers = [r.title for r in releases if r.title]
             if speakers:
                 st.caption("Speakers: " + ", ".join(speakers))
-        st.code(tape_text or "(no central bank tape content)",
-                language="text", wrap_lines=True)
+        render_research_text(tape_text, empty="(no central bank tape content)")
 
 
 def render_week_summary(block, *, default_expanded=False):
@@ -146,7 +178,7 @@ def render_week_summary(block, *, default_expanded=False):
         for header, sec_body in sections
     )
     with st.expander(label, expanded=default_expanded):
-        st.code(body, language="text", wrap_lines=True)
+        render_research_text(body)
 
 
 def render_week_note_sections(block, section_ids, *, expanded=False,
@@ -175,8 +207,7 @@ def render_week_note_sections(block, section_ids, *, expanded=False,
         return 0
     for s in sections:
         with st.expander(s["header"], expanded=expanded):
-            st.code(s["body"] or "(section is empty)",
-                    language="text", wrap_lines=True)
+            render_research_text(s["body"], empty="(section is empty)")
     return len(sections)
 
 

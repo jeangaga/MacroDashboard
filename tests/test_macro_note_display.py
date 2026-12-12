@@ -198,7 +198,11 @@ expect("no ## heading -> empty head, whole text as body",
 out = md("As of: 5 Jun 2026\nHorizon: 4 weeks\n\nGrowth: ~")
 expect("consecutive lines get hard breaks",
        "As of: 5 Jun 2026  \nHorizon: 4 weeks  " in out, f"got {out!r}")
-expect("blank lines stay blank (paragraph breaks kept)", "\n\nGrowth: ~  " in out)
+# The "~" glyph is backslash-escaped so a pair of them can never be read as
+# strikethrough; it still prints as "~".
+expect("blank lines stay blank (paragraph breaks kept)", "\n\nGrowth: \\~  " in out)
+expect("'$' is escaped so dollar amounts are not typeset as LaTeX",
+       md("Deficit $105bn vs $108bn") == "Deficit \\$105bn vs \\$108bn  ")
 expect("bare **** flag is escaped for markdown",
        md("**** Labour Force Survey") == r"\*\*\*\* Labour Force Survey  ")
 expect("**bold** pairs are untouched", md("**REGIME:** x") == "**REGIME:** x  ")
@@ -434,8 +438,12 @@ else:
            any(m.strip() == "### USD - Macro Note" for m in u_lat["md"]))
     expect("real USD: no compressed block invented",
            not any("PM COMPRESSED NOTE" in m for m in u_lat["md"] + u_arc["md"]))
-    expect("real USD archive: all seven versions, same labels, no st.code",
-           len(u_arc["expanders"]) == 7 and u_arc["code"] == []
+    # The number of versions grows as the research file is updated, so it is
+    # read from the cached file rather than fixed here.
+    import re as _re
+    _n_versions = len(_re.findall(r"(?m)^<{2,3}[A-Z_]+_BEGIN>{2,3}", _text))
+    expect("real USD archive: every version, same labels, no st.code",
+           len(u_arc["expanders"]) == _n_versions >= 7 and u_arc["code"] == []
            and u_arc["expanders"][0].startswith("Latest  -  "),
            f"expanders={len(u_arc['expanders'])}")
     expect("real USD: no wrapper markers",

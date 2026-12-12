@@ -1,0 +1,232 @@
+/* Macro Trading Desk - institutional light theme.
+ *
+ * Colours and fonts come from .streamlit/config.toml; this sheet only refines
+ * spacing, typography and reading width. It is deliberately small:
+ *   - selectors use Streamlit's data-testid attributes and ARIA roles, never
+ *     generated class names, so a Streamlit upgrade cannot silently break it;
+ *   - if a selector ever stops matching, the page falls back to the plain
+ *     themed Streamlit look. Nothing here is needed for the app to work.
+ * Widths are relative (ch, rem, %) so the same rules serve a laptop and a phone.
+ */
+
+:root {
+  --mtd-navy: #183A61;
+  --mtd-text: #1F2937;
+  --mtd-muted: #64748B;
+  --mtd-border: #E2E8F0;
+  --mtd-bg: #F7F8FA;
+  --mtd-surface: #FFFFFF;
+  --mtd-tint: #F1F5F9;
+}
+
+/* --- Page frame: compact top, no wasted band above the header ------------- */
+[data-testid="stMainBlockContainer"] {
+  padding-top: 3.25rem;
+  padding-bottom: 3rem;
+  max-width: 1320px;
+}
+[data-testid="stHeader"] {
+  background: rgba(247, 248, 250, 0.92);
+}
+[data-testid="stSidebar"] {
+  border-right: 1px solid var(--mtd-border);
+}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+  padding-top: 1rem;
+}
+
+/* --- App header ----------------------------------------------------------- */
+.mtd-header {
+  border-left: 4px solid var(--mtd-navy);
+  padding: 0.1rem 0 0.1rem 0.85rem;
+  margin: 0 0 0.25rem 0;
+}
+.mtd-title {
+  color: var(--mtd-navy);
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.005em;
+}
+.mtd-subtitle {
+  color: var(--mtd-muted);
+  font-size: 0.86rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-top: 0.15rem;
+}
+
+/* --- Headings ------------------------------------------------------------- */
+[data-testid="stAppViewContainer"] h1,
+[data-testid="stAppViewContainer"] h2,
+[data-testid="stAppViewContainer"] h3,
+[data-testid="stAppViewContainer"] h4 {
+  color: var(--mtd-navy);
+  letter-spacing: 0;
+}
+[data-testid="stAppViewContainer"] h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  padding: 0.25rem 0 0.35rem 0;
+}
+[data-testid="stMarkdownContainer"] h3 {
+  font-size: 1.18rem;
+  font-weight: 700;
+  padding: 1.1rem 0 0.3rem 0;
+}
+/* Sub-headings inside a note (CENTRAL BANK TAPE, MACRO SCOREBOARD ...). */
+[data-testid="stMarkdownContainer"] h4 {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 0.9rem 0 0.25rem 0;
+}
+
+/* --- Research text: an article, not a log --------------------------------- */
+[data-testid="stMarkdownContainer"] {
+  overflow-wrap: anywhere;          /* long URLs and tokens wrap, never overflow */
+}
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li {
+  line-height: 1.62;
+}
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] ul,
+[data-testid="stMarkdownContainer"] ol {
+  max-width: 92ch;                  /* comfortable measure on wide screens */
+}
+[data-testid="stMarkdownContainer"] li {
+  margin-bottom: 0.2rem;
+}
+[data-testid="stMarkdownContainer"] a {
+  color: var(--mtd-navy);
+  text-decoration: underline;
+  text-decoration-color: #9DB2C9;
+  text-underline-offset: 2px;
+}
+[data-testid="stMarkdownContainer"] hr {
+  margin: 1rem 0;
+  border-color: var(--mtd-border);
+}
+[data-testid="stCaptionContainer"] {
+  color: var(--mtd-muted);
+}
+[data-testid="stCaptionContainer"] p {
+  line-height: 1.5;
+}
+
+/* Tables scroll inside their own box instead of widening the page. */
+[data-testid="stMarkdownContainer"] table {
+  display: block;
+  max-width: 100%;
+  width: max-content;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  margin: 0.4rem 0 0.9rem 0;
+}
+[data-testid="stMarkdownContainer"] th,
+[data-testid="stMarkdownContainer"] td {
+  border: 0;
+  border-bottom: 1px solid var(--mtd-border);
+  padding: 0.35rem 0.8rem;
+  text-align: left;
+  white-space: nowrap;
+}
+[data-testid="stMarkdownContainer"] th {
+  background: var(--mtd-tint);
+  color: var(--mtd-navy);
+  font-weight: 600;
+}
+
+/* Raw / preformatted text stays compact and never forces sideways scrolling
+   of the page. */
+[data-testid="stCode"] pre,
+[data-testid="stMarkdownContainer"] pre {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  border: 1px solid var(--mtd-border);
+  border-radius: 4px;
+}
+
+/* --- Cards: expanders ------------------------------------------------------ */
+[data-testid="stExpander"] details {
+  background: var(--mtd-surface);
+  border: 1px solid var(--mtd-border);
+  border-radius: 4px;
+}
+[data-testid="stExpander"] summary {
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+}
+[data-testid="stExpander"] summary p {
+  font-weight: 600;
+  max-width: none;
+}
+
+/* --- Navigation tabs ------------------------------------------------------ */
+[data-testid="stTabs"] [role="tablist"] {
+  gap: 0.15rem;
+  border-bottom: 1px solid var(--mtd-border);
+}
+[data-testid="stTabs"] button[role="tab"] {
+  padding: 0.55rem 0.85rem;
+  min-height: 2.75rem;              /* touch target */
+}
+[data-testid="stTabs"] button[role="tab"] p {
+  font-size: 0.95rem;
+  font-weight: 600;
+  max-width: none;
+}
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p {
+  color: var(--mtd-navy);
+}
+
+/* --- Small laptops and tablets: give the text the room, not the margins --- */
+@media (max-width: 1200px) {
+  [data-testid="stMainBlockContainer"] {
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+/* --- Phones --------------------------------------------------------------- */
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] {
+    padding-left: 1rem;
+    padding-right: 1rem;
+    padding-top: 3.25rem;
+  }
+  .mtd-title {
+    font-size: 1.3rem;
+  }
+  .mtd-subtitle {
+    font-size: 0.72rem;
+  }
+  [data-testid="stAppViewContainer"] h2 {
+    font-size: 1.25rem;
+  }
+  [data-testid="stMarkdownContainer"] h3 {
+    font-size: 1.08rem;
+  }
+  [data-testid="stMarkdownContainer"] p,
+  [data-testid="stMarkdownContainer"] li {
+    font-size: 1rem;                /* readable without zooming */
+  }
+  [data-testid="stMarkdownContainer"] ul,
+  [data-testid="stMarkdownContainer"] ol {
+    padding-left: 1.1rem;
+  }
+  [data-testid="stTabs"] button[role="tab"] {
+    padding: 0.5rem 0.6rem;
+  }
+  [data-testid="stTabs"] button[role="tab"] p {
+    font-size: 0.9rem;
+  }
+  [data-testid="stCode"] pre,
+  [data-testid="stMarkdownContainer"] pre {
+    font-size: 0.76rem;
+  }
+}

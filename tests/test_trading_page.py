@@ -9,7 +9,6 @@ import inspect
 import os as _os
 import sys
 import tempfile
-import time
 
 _REPO_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
@@ -126,8 +125,9 @@ def put(filename, text, source="github", fetched_at=FETCHED, error=None):
                                  fetched_at=fetched_at, error=error)
 
 
-def render(scope, **state):
+def render(scope, raw_text=False, **state):
     st.reset()
+    st.session_state["sb_raw_text"] = raw_text   # the sidebar's "Raw text (all tabs)" switch
     full = {"scope": scope, "view": "frozen_week", "levels": ["***", "****"],
             "time_window": "All"}
     full.update(state)
@@ -247,6 +247,18 @@ expect("raw source is the stored file, byte for byte", out["code"] == [USD])
 expect("the only st.code on the page is the raw source, inside its expander",
        len(out["code"]) == 1 and out["signature"][-1][1] == "code"
        and opened_by(out, "<<USD_TRADING_BEGIN>>") == "Raw source  -  USD_TRADING.txt")
+
+# The sidebar's "Raw text (all tabs)" switch: same layout, stored text.
+raw_view = render("USD", raw_text=True)
+expect("Raw text on: same sections in the same order",
+       section_headings(raw_view) == section_headings(out)
+       and raw_view["expanders"] == out["expanders"])
+expect("Raw text on: section bodies are the stored text, verbatim",
+       "USD-FLASH-TEXT job-light expansion at $4.25." in raw_view["code"]
+       and "USD-SCENARIO-TEXT" in raw_view["code"] and raw_view["code"][-1] == USD)
+expect("Raw text on: header facts unchanged",
+       [c for c in raw_view["captions"] if c in ("Research as of", "Source file", "Retrieved from GitHub")]
+       == ["Research as of", "Source file", "Retrieved from GitHub"])
 
 # ---------------------------------------------------------------------------
 # 4. Independence from the WEEK-page sidebar filters
@@ -418,7 +430,6 @@ def _failing_fetch(filename, timeout=10.0):
 
 
 loaders.fetch_file = _failing_fetch
-time.sleep(0.05)
 loaders.invalidate_cache()
 r4 = loaders.load_file("X_TRADING.txt")
 expect("a refresh that fails keeps the last good copy",

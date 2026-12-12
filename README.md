@@ -1,8 +1,28 @@
-# Macro FX Feed Dashboard
+# Macro Trading Desk
 
-A structured macro terminal over the GitHub-hosted macro archive at
-`jeangaga/mon-mini-chat-bot/notes/`. Four tabs, sidebar-driven filters,
-optional `QUICK`-style command bar.
+*Global Macro Research & Investment Intelligence* (formerly "Macro FX Feed
+Dashboard").
+
+A read-only research terminal over the GitHub-hosted macro archive at
+`jeangaga/mon-mini-chat-bot/notes/`. Six tabs: a per-currency **Trading**
+brief as the landing page, then the research pages (Week Recap, Weekly
+Monitor, Macro Synthesis, Macro Notes, Country Release Catalogue). The app
+displays research files; it does not generate analysis and makes no LLM
+calls.
+
+## Research files
+
+Each currency or region has up to four complementary files in `notes/`:
+
+| File | Role | Where it is shown |
+|---|---|---|
+| `CCY_TRADING.txt` | Current investment assessment, the quick daily read | Trading |
+| `CCY_WEEK.txt` | Finalized weekly research and release history (A-I spine) | Week Recap, Weekly Monitor, Macro Synthesis, Catalogue |
+| `CCY_WEEK_LIVE_MACRO.txt` | The week still in progress | Weekly Monitor (Live week) |
+| `CCY_MACRO_NOTE.txt` | Slower structural view | Macro Notes |
+
+The Trading file does not replace the others: it is the entry point, and the
+research pages hold the detail and the history behind it.
 
 ## What it does
 
@@ -15,13 +35,41 @@ optional `QUICK`-style command bar.
 
 ## Tabs
 
-1. **Week Recap** - the landing tile. Section `I` (compressed week note) for
+1. **Trading** - the landing page. Reads `notes/<SCOPE>_TRADING.txt` and lays
+   it out for a quick read:
+
+   - header: currency / region, the note's own title, then three separate
+     facts - **Research as of** (the date the note itself states, as written),
+     **Source file**, and **Retrieved from GitHub** (when the app downloaded
+     the file, in UTC, and whether it came from GitHub or the local cache);
+   - **PM Flash**, when the file has one;
+   - **1. Macro Scenario**, **2. Macro Impulse**, **3. Recent Developments**,
+     **4. Yesterday / Today**, **5. Looking Ahead** - numbered from the
+     sections actually present, each under its original header;
+   - **Compressed Week Note**, collapsed: the Trading file's own if it has
+     one, otherwise the newest section `I` of the scope's WEEK file, labelled
+     with the file it came from;
+   - reference sections (research baseline, open gaps, methodology,
+     maintenance rules), collapsed;
+   - **Raw source**: the stored file, verbatim.
+
+   Sections are recognised by the words in their title, not by letter or
+   position, so a file with a different spine still renders. A section the
+   layout does not recognise is shown under its own title rather than
+   dropped; a file with no section headers is shown in full as written.
+   Nothing is invented: a missing section is simply absent.
+
+   A scope with no Trading file gets a short availability message and a
+   pointer to the research tabs - never another currency's brief. The page
+   depends on the scope only; the sidebar's View, Importance and Time window
+   controls belong to the research pages and do not change it.
+2. **Week Recap** - section `I` (compressed week note) for
    the most recent weeks, **stacked newest-first**, one below the other with a
    divider between them, so you read back through time by scrolling down. Two
    weeks by default; switch to 1, 3, 4, 6 or 8. Reads the scope's frozen WEEK
    file. Weeks with no `I` are counted in a caption rather than silently
    dropped. A **Raw text** checkbox switches from rendered markdown to the
-   verbatim stored text.
+   verbatim stored text (the sidebar switch does the same for every tab).
 
    **Parts of the note to show** lists the note's own `###` subsections
    (Regime / Scoreboard / Major Release Tape / Minor Tape / Central Bank /
@@ -31,13 +79,13 @@ optional `QUICK`-style command bar.
    from the notes actually on screen, so they follow the archive rather than a
    hardcoded list, and a week missing a selected part says so instead of
    rendering blank.
-2. **Weekly Monitor** - pick a scope (region or currency) and a view
+3. **Weekly Monitor** - pick a scope (region or currency) and a view
    (Frozen week / Live week / PM style / Macro note), then a **Note view** over
    the A-I spine (PM / Full analysis / Release archive / Full note). An
    importance filter can reduce the view to *** and **** releases only.
-3. **Macro Synthesis** - cross-week view of section `A` prose and the section
+4. **Macro Synthesis** - cross-week view of section `A` prose and the section
    `B` signal scoreboard.
-4. **Macro Notes** - browse all `*_MACRO_NOTE.txt` files, rendered as a
+5. **Macro Notes** - browse all `*_MACRO_NOTE.txt` files, rendered as a
    research page rather than a text box: the note’s own title and
    As-of / Horizon lines; then, when the note ends with `# I. COMPRESSED
    NOTE`, that PM digest first in a bordered box (“30–60 second read”), a
@@ -46,8 +94,40 @@ optional `QUICK`-style command bar.
    Legacy plain-text notes render the same way with their line breaks
    kept. The Latest / Previous / Archive views, version ordering, expanders
    and labels are unchanged.
-5. **Country Release Catalogue** - per-country recurring releases, grouped by
+6. **Country Release Catalogue** - per-country recurring releases, grouped by
    normalized name, with latest-vs-previous compare and a text export.
+
+The scope can be changed from the sidebar or from the **Currency / region**
+picker in the page header; the two always agree. The header picker exists
+because the sidebar is collapsed on a phone.
+
+## Reading view and raw text
+
+Research text is shown as an article: headings, paragraphs, bullet and
+numbered lists, tables and links, in a proportional font. The conversion
+(`core/article.py`) only adds or escapes markup - it never drops, reorders or
+rewrites content - and it emits no HTML. Characters that Markdown would
+otherwise interpret (`$` pairs as LaTeX, `~` as strikethrough, `<tag>`,
+bare `****` importance flags) are escaped so they print as written.
+
+**Raw text (all tabs)** in the sidebar switches every research block back to
+the stored text in a monospace box, exactly as the app showed it before. The
+catalogue's text export is always monospace, since it exists to be copied.
+
+## Look and layout
+
+- Light theme by default: `.streamlit/config.toml` (navy `#183A61` on
+  `#F7F8FA`, text `#1F2937`).
+- `assets/style.css` adds spacing, heading hierarchy, a readable line length,
+  wrapping for long URLs and a phone breakpoint. It uses Streamlit's
+  `data-testid` attributes only; if a selector ever stops matching, the app
+  falls back to the plain themed Streamlit look and keeps working.
+- `core/theme.py` injects the stylesheet and the page header. These two static
+  strings are the only use of `unsafe_allow_html` in the app; research text
+  never goes through it (enforced by `tests/test_research_rendering.py`).
+- Phones: the sidebar starts collapsed, the header picker and the tabs stay
+  on screen, tables scroll inside their own box, and nothing makes the page
+  scroll sideways. Checked at 1440, 1024, 390 and 360 px.
 
 ## Scopes
 
@@ -96,7 +176,9 @@ All defaults live in `core/config.py`. Environment variables can override:
 
 Fetched files are written to `data/cache/`. If GitHub is unreachable,
 the app falls back to the cached copy and marks it `stale cache` in the
-UI. Click **Refresh from GitHub** in the sidebar to bust the cache.
+UI. Click **Refresh from GitHub** in the sidebar to bust the cache: the next
+load of every file goes to GitHub even inside the freshness window, and if
+GitHub cannot be reached the saved copy is kept.
 
 ## WEEK note format (A-I)
 
@@ -186,8 +268,8 @@ view switch away, and has its own Week Recap tab.
 py run_tests.py
 ```
 
-Runs all 25 suites in `tests/` offline and prints one summary
-(currently **951 assertions, 0 failures**). Exits non-zero if anything
+Runs all 29 suites in `tests/` offline and prints one summary
+(currently **1191 assertions, 0 failures**). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |
@@ -202,7 +284,7 @@ goes live. See *Development and synchronization workflow* below.
 
 ### Why there's a streamlit stub
 
-Nine suites import `streamlit_app`, which needs `st.cache_data`,
+Eleven suites import `streamlit_app`, which needs `st.cache_data`,
 `st.rerun` and row-selection `st.dataframe`. Any streamlit older than
 ~1.30 can't import it at all, so those suites were unrunnable on an old
 local interpreter.
@@ -284,13 +366,19 @@ The full rules, as applied by Claude Code in every session, are in
 ## Architecture
 
 ```
-streamlit_app.py       Entry point - sidebar, tabs, command bar
+streamlit_app.py       Entry point - sidebar, header, the six tabs
 core/
   config.py            GitHub coords, scope/file map, markers, themes
-  loaders.py           GitHub fetch + local cache fallback
-  parsers.py           Marker splitting + release extraction
+  loaders.py           GitHub fetch + local cache fallback, refresh
+  parsers.py           WEEK files: marker splitting + release extraction
+  trading.py           TRADING files: section parser (separate from parsers.py)
+  article.py           Research text -> safe Markdown (no HTML)
+  theme.py             Title, stylesheet injection, page header
   search.py            Filter + inflation preset + QUICK command parser
-  render.py            Streamlit render helpers (cards, blocks, badges)
+  render.py            Streamlit render helpers (cards, blocks, badges,
+                       render_research_text: article or raw)
+assets/style.css       Spacing, typography, responsive rules
+.streamlit/config.toml Light theme colours
 utils/
   github.py            Raw + Contents-API fetch
   text.py              Importance / date / country / theme detection
@@ -299,6 +387,19 @@ data/cache/            Local cache of fetched files
 
 ## Limitations and future work
 
+- Trading Briefs exist only for the currencies whose `CCY_TRADING.txt` has
+  been published in the research repository; the rest show an availability
+  message. Nothing in the app needs to change when a new file appears.
+- The current Trading files carry no "Compressed Week Note" section of their
+  own, so that part of the page is taken from the WEEK file and labelled so.
+- While a newly selected scope is loading, Streamlit shows the previous page
+  greyed out for a moment before replacing it.
+- The article view formats what it can recognise (headings, lists, tables,
+  links). Unusual layouts fall back to plain paragraphs or a preformatted
+  block; the Raw text switch always shows the stored text.
+- Not in this phase (planned later): cross-asset and equity-index pages,
+  trading signals or recommendations, freshness scoring, cross-currency
+  ranking, portfolio tools, charts and market data.
 - Date parsing is best-effort; sorting "by date" falls back to string
   compare when the parse fails.
 - No semantic search yet - this is keyword + metadata only.

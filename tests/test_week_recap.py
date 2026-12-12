@@ -252,8 +252,9 @@ esc = streamlit_app._escape_importance_flags
 expect("escaper escapes a standalone ****", esc("**** US - CPI") == r"\*\*\*\* US - CPI",
        f"got {esc('**** US - CPI')!r}")
 expect("escaper escapes a standalone ***", esc("*** CPI") == r"\*\*\* CPI")
+# "~" and "$" are escaped too (strikethrough / LaTeX); both still print as-is.
 expect("escaper leaves bold pairs alone",
-       esc("* **Growth:** ~") == "* **Growth:** ~",
+       esc("* **Growth:** ~") == "* **Growth:** \\~",
        f"got {esc('* **Growth:** ~')!r}")
 expect("escaper leaves bullets alone",
        esc("* item one") == "* item one")

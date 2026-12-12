@@ -50,10 +50,14 @@ def _write_cache(filename, text):
         pass
 
 
-# Set by invalidate_cache(): cached copies written before this moment are no
-# longer served as fresh. They remain on disk as the fallback for a failed
-# fetch, so an explicit refresh can never leave the app with less than it had.
-_INVALIDATED_AT = 0.0
+# Refresh bookkeeping. invalidate_cache() bumps _GENERATION; a cached copy is
+# served as fresh only if this process downloaded it in the current
+# generation (or no refresh has been asked for yet). A counter, not a
+# timestamp comparison: file times and time.time() do not tick together on
+# Windows. Stale copies stay on disk as the fallback for a failed fetch, so an
+# explicit refresh can never leave the app with less than it had.
+_GENERATION = 0
+_FETCHED_IN = {}    # filename -> generation in which it was last downloaded
 
 
 def invalidate_cache():
@@ -63,8 +67,8 @@ def invalidate_cache():
     CACHE_TTL_SECONDS of the last download was answered from the disk cache
     and never reached GitHub.
     """
-    global _INVALIDATED_AT
-    _INVALIDATED_AT = time.time()
+    global _GENERATION
+    _GENERATION += 1
 
 
 def load_file(filename, *, force_refresh=False):
@@ -72,11 +76,13 @@ def load_file(filename, *, force_refresh=False):
     cache = _read_cache(filename)
     if not force_refresh and cache is not None:
         text, mtime = cache
-        if now - mtime < CACHE_TTL_SECONDS and mtime >= _INVALIDATED_AT:
+        current = _FETCHED_IN.get(filename, 0) >= _GENERATION
+        if now - mtime < CACHE_TTL_SECONDS and current:
             return LoadResult(filename=filename, text=text, source="cache", fetched_at=mtime)
     try:
         text = fetch_file(filename)
         _write_cache(filename, text)
+        _FETCHED_IN[filename] = _GENERATION
         return LoadResult(filename=filename, text=text, source="github", fetched_at=now)
     except GitHubFetchError as exc:
         if cache is not None:

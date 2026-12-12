@@ -1,6 +1,7 @@
 # MacroDashboard — Project Map
 
-A Streamlit dashboard over the GitHub-hosted macro-research archive
+Application title: **Macro Trading Desk** (V2.0 phase 1; formerly "Macro FX
+Feed Dashboard"). A Streamlit dashboard over the GitHub-hosted macro-research archive
 `jeangaga/mon-mini-chat-bot/notes/*.txt`. Files use marker delimiters
 (`<<USD_WEEK_BEGIN>>...<<USD_WEEK_END>>`) and may contain multiple
 `Data window:` sections per block.
@@ -20,7 +21,20 @@ streamlit_app.py         (UI entry point - 1025 lines)
         +--> core/normalize.py     release-name canonicalization + dedup
         +--> core/search.py        filter/sort/command-parse
         +--> core/render.py        Streamlit widget helpers
+        |       \-- core/article.py   research text -> safe Markdown
+        +--> core/trading.py       TRADING file -> TradingNote (own parser)
+        +--> core/theme.py         title, stylesheet (assets/style.css), header
 ```
+
+V2.0 phase 1 added three things next to the existing code, without
+changing the WEEK parser (`core/parsers.py`) or the research tabs' logic:
+
+1. **Trading tab** (`tab_trading`, `core/trading.py`) — the landing page.
+2. **Article rendering** (`core/article.py`, `render_research_text`) — research
+   text as headings / paragraphs / lists / tables instead of monospace
+   blocks, with a sidebar **Raw text (all tabs)** switch back to the stored text.
+3. **Light theme** (`.streamlit/config.toml`, `assets/style.css`,
+   `core/theme.py`) and a header currency picker for phones.
 
 Data flow at runtime: sidebar picks scope -> tabs call `_load_many()` -> cached
 GitHub fetch -> `extract_blocks()` -> `extract_releases()` -> filter / dedup /
@@ -35,7 +49,10 @@ group -> Streamlit render.
 | `core/loaders.py` | `core.config`, `utils.github` | — | filesystem (cache), network |
 | `core/parsers.py` | `core.config`, `utils.text` | re, dataclasses | none (pure) |
 | `core/normalize.py` | `utils.text` | re, dataclasses | none (pure) |
-| `core/render.py` | `core.{config, loaders, parsers}`, `utils.text` | streamlit | Streamlit |
+| `core/render.py` | `core.{article, config, loaders, parsers}`, `utils.text` | streamlit | Streamlit |
+| `core/article.py` | — | re | none (pure) |
+| `core/trading.py` | `core.article` | re, datetime, dataclasses | none (pure) |
+| `core/theme.py` | `core.config` | streamlit, html | reads `assets/style.css` |
 | `core/search.py` | `core.{config, parsers}`, `utils.text` | pandas | none (pure) |
 | `utils/github.py` | `core.config` | requests, base64 | network |
 | `utils/text.py` | `core.config` | re, datetime, calendar | none (pure) |
@@ -49,8 +66,16 @@ them. `streamlit_app.py` is the only file with widget-state coupling.
 
 ## streamlit_app.py — UI entry point
 
-Tabs: Weekly Monitor, Macro Notes, Release Search, Theme Monitor, Country
-Release Catalogue. Sidebar drives scope/view/importance/themes/time-window.
+Tabs, in order: **Trading**, Week Recap, Weekly Monitor, Macro Synthesis,
+Macro Notes, Country Release Catalogue. The sidebar drives scope (every tab)
+and view / importance / time window (research pages only — the Trading tab
+reads the scope and nothing else). The sidebar also carries the **Raw text
+(all tabs)** switch (`core.render.RAW_TEXT_KEY` = `sb_raw_text`) and
+**Refresh from GitHub**, which calls `loaders.invalidate_cache()` and clears
+`st.cache_data`.
+
+Known quirk, unchanged: the sidebar's **Time window** value is returned in
+`state` but no tab currently reads it.
 
 ### Constants
 
@@ -89,14 +114,46 @@ Release Catalogue. Sidebar drives scope/view/importance/themes/time-window.
 - `_command_summary(cmd, sidebar_state)` — single-line filter recap, e.g. `scopes=USD  |  importance>=***  |  query='CPI'`.
 - `render_command_results(command_state, sidebar_state)` — when a command is active, runs the filter across `ALL_NOTE_FILES` and renders cards.
 
+### Trading tab (added Dec 2026)
+
+- `tab_trading(state)` — **first tab, the landing page.** Loads
+  `trading_filename(scope)` (`<SCOPE>_TRADING.txt`) through the same
+  `_load_file` cache as every other tab, parses it with
+  `core.trading.parse_trading_note`, and renders: the note title; three
+  facts in columns (**Research as of** — as written in the file; **Source
+  file**; **Retrieved from GitHub** — `_retrieval_stamp`); the note's own
+  header lines; PM Flash in a bordered container; the reading roles numbered
+  from 1 in `READING_ROLES` order, each section under its original header;
+  unrecognised (`ROLE_OTHER`) sections open under their own headers; a
+  collapsed Compressed Week Note; baseline and appendix sections as collapsed
+  expanders; and a **Raw source** expander (`st.code` of the stored file).
+  Branches: PM scope → `st.info`; no text and a 404 → `st.info` "No Trading
+  Brief has been published for X yet"; no text and another error →
+  `st.warning`; stale copy → `st.warning` above the note; unstructured file →
+  `st.info` + the full text. It never loads another scope's file.
+- `_latest_compressed_week_note(scope)` — `(label, body, filename)` of the
+  newest section `I` in `SCOPE_FILES[scope]["frozen_week"]`, reusing
+  `extract_blocks` + `_recap_entries`. Used only when the Trading file has no
+  compressed section of its own; the expander says which file it came from.
+- `_retrieval_stamp(result)` — `"12 Dec 2026, 15:02 UTC (fetched from GitHub)"`
+  / `(from the local cache)` / `(last good copy, GitHub unreachable)`; "time
+  not recorded" when `fetched_at` is empty.
+- `_render_trading_body(section)` — `render_research_text(section.body)`, or an
+  "empty in the source file" caption.
+- `_header_scope_picker(container, scope)` / `_apply_header_scope()` — the
+  **Currency / region** selectbox in the page header (`hdr_scope`, all of
+  `ALL_SCOPES`). It is overwritten with the sidebar scope on every run, and
+  its `on_change` writes `sb_group` + `sb_scope`, so the sidebar stays the
+  single source of truth and `_handle_scope_change` works unchanged.
+
 ### Tab functions
 
-- `tab_week_recap(state)` — **first tab.** Section `I` of the most recent weeks, **stacked top to bottom in decreasing date order**, each under a `### <data window>` header with `st.divider()` between them. Never columns: a compressed note is a column of prose and side-by-side layout cuts it too narrow to read. Always reads `SCOPE_FILES[scope]["frozen_week"]` (deliberately *not* the sidebar view, which can point at a macro note or PM file that has no section I).
+- `tab_week_recap(state)` — **second tab.** Section `I` of the most recent weeks, **stacked top to bottom in decreasing date order**, each under a `### <data window>` header with `st.divider()` between them. Never columns: a compressed note is a column of prose and side-by-side layout cuts it too narrow to read. Always reads `SCOPE_FILES[scope]["frozen_week"]` (deliberately *not* the sidebar view, which can point at a macro note or PM file that has no section I).
 - `_recap_entries(blocks)` — blocks paired with their compressed body, sorted end-date then start-date descending; window-less blocks sink in stable document order. `body` is `""` for a pre-A-I week.
 - `_recap_week_choices(available)` — the week-count ladder (`_RECAP_WEEK_OPTIONS` = 1/2/3/4/6/8) capped at what the file actually holds, plus the exact count when it falls between rungs. `_RECAP_DEFAULT_WEEKS` = 2.
 - `_recap_subsection_titles(entries)` — every `###` title across the shown weeks, in document order (newest week's order wins; titles only older weeks have get appended). Feeds the **Parts of the note to show** picker, so options track the archive instead of a hardcoded list.
 - `_seed_recap_sections(session_state, key, options)` — defaults the picker to all, then on later renders prunes the stored selection to titles that still exist (streamlit rejects a default holding values no longer in `options`). A selection pruned to nothing falls back to all, so the tab can't strand the user on an empty note.
-- `_escape_importance_flags(text)` / `_IMPORTANCE_FLAG_RE` — compressed notes are markdown (~28 bullets and ~28 bold pairs each), so they render as markdown, not preformatted text. But they also carry bare importance flags, and `* **** **Employment Situation**` hands markdown an unmatched emphasis run that swallows the `****`. This escapes only whitespace-delimited runs of 2–4 asterisks, leaving `**bold**` pairs and `* ` bullets untouched. The **Raw text** checkbox (`wr_raw_{scope}`) switches to verbatim `st.code` instead.
+- `_escape_importance_flags(text)` / `_IMPORTANCE_FLAG_RE` — compressed notes are markdown (~28 bullets and ~28 bold pairs each), so they render as markdown, not preformatted text. But they also carry bare importance flags, and `* **** **Employment Situation**` hands markdown an unmatched emphasis run that swallows the `****`. This escapes only whitespace-delimited runs of 2–4 asterisks, leaving `**bold**` pairs and `* ` bullets untouched, then applies `core.article.escape_literals` (`$` and `~`, which Markdown would read as LaTeX / strikethrough). The rendered body also goes through `promote_list_labels`, so a bare "Regime" / "Scoreboard" line above its bullets is set in bold. The **Raw text** checkbox (`wr_raw_{scope}`) — or the sidebar switch — shows verbatim `st.code` instead.
 - `tab_weekly_monitor(state)` — loads `SCOPE_FILES[scope][view]`, splits blocks by data window, deduplicates, Week selector offers *All weeks*, *Last 4 weeks* (`_WM_DEFAULT_WEEKS`, only when the file holds more than 4) and one entry per week, and **opens on Last 4 weeks** — falling back to *All weeks* for a file with 4 or fewer; sort order user-toggleable. Also carries the **Note view** selector over the A–I spine.
 - `_WEEK_VIEWS` / `_WEEK_VIEW_SECTIONS` — the four note views and the section ids each renders: PM view = `I`; Full analysis = `A,B,D–H`; Release archive = `C` (release cards + grouped tape card); Full note = `A–I`. `C` is never in a section list — it renders as cards, via `_WEEK_VIEWS_WITH_RELEASES`.
 - `_default_week_view(blocks)` — **Release archive, always** (changed 2026-10-24 by request; it used to pick the PM view when a week had an `I`). `blocks` is accepted but unused so the seeder and tests keep one place to ask.
@@ -105,7 +162,7 @@ Release Catalogue. Sidebar drives scope/view/importance/themes/time-window.
 - `_macro_note_versions(blocks)` — sorts note blocks by end-date desc, start-date desc, stable index. Window-less blocks sink to bottom. Returns 5-tuples `(block, label, start, end, idx)`.
 - `tab_macro_notes(state)` — file selector defaults to scope's macro-note file. View dropdown picks Latest only / Previous / All archive. Header (`File: … | Scope: … | Latest data window: …`) rendered exactly once.
 - **Macro Notes presentation helpers** (display only; parsing, version detection, ordering and `raw_text` untouched):
-  - `_render_macro_note_content(text)` — renders one version as a research page. When the note carries `# I. COMPRESSED NOTE`: the note’s own H1 + metadata, then **PM COMPRESSED NOTE** in a bordered container (caption “30–60 second read”), `st.divider()`, then **Full Macro Note** with the compressed part removed. Otherwise the whole note, formatted. Never `st.code`.
+  - `_render_macro_note_content(text)` — renders one version as a research page. When the note carries `# I. COMPRESSED NOTE`: the note’s own H1 + metadata, then **PM COMPRESSED NOTE** in a bordered container (caption “30–60 second read”), `st.divider()`, then **Full Macro Note** with the compressed part removed. Otherwise the whole note, formatted. Never `st.code`, except under the sidebar **Raw text** switch, which shows the stored version verbatim.
   - `_split_compressed_note(text)` — **pure**: `(full_note, compressed_note)`. Matches only `# I. COMPRESSED NOTE` / `## I. COMPRESSED NOTE` (whitespace/case tolerant; `###`, `# II.`, `COMPRESSED NOTES` and prose decoys do not match). Absent → `(cleaned_text, None)`; heading with empty body → `(full, "")`. The heading line is dropped from the body because the page supplies its own.
   - `_strip_macro_note_markers(text)` — drops `<<STEM_BEGIN>>` / `<<STEM_END>>` wrapper lines (2–3 brackets) for display; a marker token inside prose is left alone.
   - `_note_has_h1(text)` / `_split_note_head(full)` — a note that opens with its own `# ` title is titled by it, so the Latest view no longer stacks `### SCOPE - Macro Note` on top of `# CAD Macro Note — …`; legacy plain-text notes keep the synthetic heading. `head` = H1 + metadata before the first `## `, shown above the compressed block; `body` = the rest, shown under Full Macro Note. head + body is the whole note.
@@ -118,7 +175,7 @@ Release Catalogue. Sidebar drives scope/view/importance/themes/time-window.
 
 ### Entry point
 
-- `main()` — order: `sidebar()` -> `_handle_scope_change(state['scope'])` -> title -> `Current scope: {scope}` caption -> 5 tabs: **Week Recap**, Weekly Monitor, Macro Synthesis, Macro Notes, Country Release Catalogue.
+- `main()` — order: `sidebar()` -> `_handle_scope_change(state['scope'])` -> `apply_theme()` -> header row (`page_header` + `_header_scope_picker`) -> `Current scope: {scope}` caption -> 6 tabs: **Trading**, Week Recap, Weekly Monitor, Macro Synthesis, Macro Notes, Country Release Catalogue. `st.tabs` opens on its first tab, which is what makes Trading the landing page.
 - `if __name__ == "__main__": main()`.
 
 ---
@@ -171,7 +228,8 @@ catalogue query from pulling EUR_WEEK rows.
 
 - `_cache_path(filename)` — path under `data/cache/`, with `/` -> `__`.
 - `_read_cache(filename)` / `_write_cache(filename, text)` — silent on OSError.
-- `load_file(filename, *, force_refresh=False)` — fresh-cache hit if age < TTL; else GitHub via `utils.github.fetch_file`; on failure, returns stale cache if any, else error-only LoadResult.
+- `load_file(filename, *, force_refresh=False)` — fresh-cache hit if age < TTL **and** the copy was downloaded in the current refresh generation; else GitHub via `utils.github.fetch_file`; on failure, returns stale cache if any, else error-only LoadResult. A missing file comes back with `error` starting `not found (404)`.
+- `invalidate_cache()` — bumps `_GENERATION`, so the next load of every file goes to GitHub. Called by the sidebar's Refresh button; before it existed a refresh inside the TTL was answered from disk. A counter rather than a timestamp, because file mtimes and `time.time()` do not tick together on Windows. `_FETCHED_IN` records the generation each file was last downloaded in.
 - `load_many(filenames, *, force_refresh=False)` — list comprehension over `load_file`, skipping empty filenames.
 - `load_all_notes(*, force_refresh=False)` — convenience over `ALL_NOTE_FILES`.
 
@@ -257,12 +315,58 @@ and confidence. **Pure, regression-tested.**
 
 All functions touch `st.*`.
 
+- `render_research_text(text, *, empty="(no content)")` — **the one place research text is displayed** on the research pages. Default: `st.markdown(to_markdown(text))`, an article. With the sidebar switch on (`raw_text_mode()`, session key `RAW_TEXT_KEY`): `st.code(text)`, the stored text verbatim, as every block was shown before V2. Used by `render_block`, `render_release_card`, `render_central_bank_tape`, `render_week_summary`, `render_week_note_sections`, the Macro Synthesis expanders, the catalogue's raw blocks and the Trading sections. The catalogue export stays `st.code` (it exists to be copied).
 - `source_badge(result)` — formats `LoadResult` source + timestamp.
 - `importance_chip(flag)` — formats importance flag with label.
 - `render_block(block, *, min_importance=None, levels=None)` — block header + filtered release cards or raw code dump.
 - `render_release_card(release, *, default_expanded=False, pm_summary=False)` — collapsed-by-default expander showing title, metadata, raw block. `pm_summary=True` (opted in **only** by the Weekly Monitor archive loop) adds one `st.caption` directly under the expander with the release’s three PM texts on hard-broken lines — no labels, no box, small proportional type — readable without expanding. Streamlit cannot place content inside a collapsed expander’s header, so the lines sit immediately below the expander box. A release without the fields renders exactly as before; `render_block` and `render_release_list` do not opt in.
 - `render_release_list(releases, *, empty_message="...", limit=None)` — count caption + list of cards, optionally capped.
 - `render_load_status(results)` — caption with loaded/stale/missing counts.
+
+### core/article.py — research text -> safe Markdown
+
+Pure module, no Streamlit. The research files are plain text with light,
+inconsistent markup; this turns them into Markdown that `st.markdown` renders
+as an article. It only **adds or escapes** markup — it never drops, reorders or
+rewrites content — and it emits **no HTML**, so the result is always rendered
+with Streamlit's default `unsafe_allow_html=False`.
+
+- `to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=True)` — the converter. Strips `<<..._BEGIN/END>>` marker lines; ALL-CAPS heading lines → `####`; authored `#` headings kept but demoted to at most `min_heading_level`; `-` / `*` / `•` / `–` bullets and `1.` lists kept; `a | b | c` rows and whitespace-aligned columns → tables when the first row looks like a header (otherwise a fenced `text` block, so columns stay aligned); rule lines → `---`; short lines ending in `:` → bold lead-ins; consecutive short lines keep their line breaks (two-space hard break); long lines are paragraphs; a lone `1. Title` line → bold sub-heading; then `promote_list_labels`.
+- `escape_inline(text, *, shorten_links=True)` — escapes `$`, `~`, `<`, backticks and bare `**`–`****` flags; bare URLs become `[domain](<url>)`.
+- `escape_literals(text)` — for text that is **already Markdown** (compressed week notes, macro notes): escapes only `$` and `~`, skipping code spans and fenced blocks.
+- `promote_list_labels(text)` — bolds a short stand-alone line that introduces a list ("Regime", "Scoreboard"); skips fenced blocks.
+- `strip_markers`, `is_caps_heading`, `link_label`, `MARKER_LINE_RE` — helpers, also used by `core/trading.py`.
+
+Markdown pitfalls it guards against (each has a test): `$…$` → LaTeX, `~…~` → strikethrough, `<tag>` swallowed, `****` eaten as emphasis, `[TAG]:` at line start read as a link definition (the line vanishes), a paragraph glued onto the list above it, `---` under a line turning it into a heading, indented lines becoming code.
+
+### core/trading.py — TRADING file parser
+
+Pure module, no Streamlit, **independent of `core/parsers.py`** (the WEEK
+parser is not involved and was not changed).
+
+- `trading_filename(scope)` → `"<SCOPE>_TRADING.txt"`.
+- `parse_trading_note(text, *, scope="", source_file="")` → `TradingNote(scope, source_file, title, header_lines, status, as_of, as_of_label, as_of_date, sections, structured, text)`. Never raises; an empty or prose-only file gives `structured=False` and the page shows `text` in full.
+- `TradingSection(letter, title, header, role, body)`; `TradingNote.by_role(role)`.
+- Section headers are `A. TITLE` lines (optionally behind `#`–`####`) whose letters ascend and whose title starts with an ALL-CAPS word — so "A. Smith said…" inside a paragraph is not a header. Unlettered ALL-CAPS headings before the spine (PM FLASH) and after it (OPEN RESEARCH GAPS, METHODOLOGY FEEDBACK, … MAINTENANCE RULES) become sections too.
+- `classify_title(title)` — role from the **words in the title** (`_ROLE_RULES`), never from the letter: `flash`, `scenario`, `impulse`, `recent`, `today`, `ahead` (expectations / positioning / thesis / catalyst / looking ahead), `compressed`, `baseline`, `appendix`, else `other`. `READING_ROLES` is the on-page order; `ROLE_TITLES` the display names.
+- `extract_as_of(lines)` → `(label, value_as_written, date_or_None)` from "Last analytical update:", "Initialized and updated:", "Updated:", "As of:", "Initialized:" (first match in that priority). The value is shown as written; the parsed date is not used for display.
+- Every non-blank, non-marker source line ends up in `title`, `header_lines` or exactly one section body (pinned by `tests/test_trading.py`). A second `BEGIN/END` block in the file is kept as an "Additional content in this file" section.
+
+File format today (11 files: AUD, BRL, CNH, EUR, GBP, JPY, MXN, NOK, SEK, USD, ZAR): title line, header lines, `PM FLASH` (not in every file), `A. RESEARCH BASELINE & COVERAGE`, `B. MACRO SCENARIO`, `C. MACRO IMPULSE`, `D. RECENT MARKET DYNAMICS`, `E. YESTERDAY / TODAY`, `F. MARKET EXPECTATIONS, POSITIONING & TRADING THESIS`, `G. FORWARD CATALYST MAP`, then unlettered appendices. No file has a "Compressed Week Note" section yet.
+
+### core/theme.py — title, stylesheet, header
+
+- `APP_TITLE` = "Macro Trading Desk", `APP_SUBTITLE` = "Global Macro Research & Investment Intelligence".
+- `load_css()` — text of `assets/style.css`, or `""` if missing (the app then renders with the plain theme).
+- `apply_theme()` — injects the stylesheet; `page_header(container)` — the title block.
+- These are the **only two** `unsafe_allow_html=True` calls in the app, both on static strings written in this repository. Research text must never be passed through `unsafe_allow_html`; `tests/test_research_rendering.py` fails if a third call appears anywhere.
+
+Colours and base font: `.streamlit/config.toml` (`base = "light"`, primary
+`#183A61`, background `#F7F8FA`, text `#1F2937`). `assets/style.css` adds
+spacing, heading hierarchy, a 92ch reading measure, URL wrapping, table
+scrolling and two breakpoints (≤1200px: narrower page margins; ≤640px: phone).
+It selects on `data-testid` attributes and ARIA roles only — never Streamlit's
+generated class names.
 
 ### core/search.py — filter/sort/command-parse
 
@@ -349,24 +453,28 @@ Importance, country, theme, date, release-type extraction. Pure module.
 ## tests/ — regression suites
 
 Each suite is a standalone script printing `N ok, M fail` and exiting non-zero
-on failure. Run them all with `py run_tests.py` (25 suites, 951 assertions,
-currently 0 failures). Individual suites still run directly, but the nine that
+on failure. Run them all with `py run_tests.py` (29 suites, 1191 assertions,
+currently 0 failures). Individual suites still run directly, but the eleven that
 import `streamlit_app` need the stub on `PYTHONPATH` — use the runner, or
 `-k <name>` to narrow it.
 
 `test_catalogue.py` predates the `N ok, M fail` convention and self-reports
 with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 
+- **test_article.py** (57 checks) — `core.article`: marker stripping, ALL-CAPS heading detection and its false positives, escaping of `$` `~` `<` backticks and bare importance flags, URL → link with the domain as label, bullets and numbered lists, hard line breaks vs paragraphs, pipe / aligned tables (header-like first row required), and "no word of the input is lost".
+- **test_trading.py** (61 checks) — `core.trading` on synthetic fixtures shaped like the live files: the full A–G spine with PM FLASH and appendices, an early template with other section names, a spine written with `##` headings and its own compressed section, prose-only / truncated / empty / marker-only / out-of-order / two-block files, `classify_title` on every title seen in the archive, the five "as of" header variants, and a no-line-lost check.
+- **test_trading_page.py** (67 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval stamp (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
+- **test_research_rendering.py** (51 checks) — `escape_literals`, `promote_list_labels`, lone numbered titles; the theme files (light base, palette, `data-testid` selectors only, phone breakpoint); `unsafe_allow_html` appearing only twice, both in `core/theme.py`; `to_markdown` escaping HTML; `render_research_text` in article and raw mode; the sidebar switch; and that the only direct `st.code` calls left in the app are the deliberate verbatim views.
 - **test_catalogue.py** (115 lines) — synthetic Australia file; verifies `normalize_release_name` groups CPI/Labour Force correctly and the catalogue picks the latest occurrence per group.
 - **test_catalogue_sources.py** (227 lines, 109 checks) — `sources_for_country` priority order; `country_source_status` classification; commentary-fragment rejection (`_looks_like_commentary_fragment`); end-to-end synthetic block parsing; frozen-wins-over-live dedup.
 - **test_country.py** (83 lines, 19 checks) — country-aliasing word boundaries (US doesn't match BUSINESS, BONUS); `detect_countries`; NFP rule specificity (UK HMRC Payrolls ≠ NFP, real "Non-Farm Payrolls" still matches).
 - **test_dedup.py** (96 lines, 10 checks) — `release_key` matches across files for the same event, differs across dates; `dedup_releases` empty/None safety; catalogue grouping post-dedup; day-header-only blocks emit zero releases.
-- **test_macro_note_display.py** (101 checks) — the Macro Notes presentation change. Pure helpers: marker stripping (2–3 brackets, prose tokens left alone), `_split_compressed_note` on `#`/`##`/whitespace/case variants and five decoys that must not split, head/body split, hard line breaks and flag escaping. End-to-end through the tab (EUR fixture, since CAD has no macro_note configured): Latest shows the note’s own H1, As-of/Horizon on separate lines, PM COMPRESSED NOTE in a bordered container before Full Macro Note, `## ` sections after it, the compressed heading never repeated, no `st.code`, markers invisible, File header once; Previous/Archive keep their expanders and labels; a legacy-only file keeps the synthetic scope heading and invents no compressed block. Section 5 pins the untouched upstream calls; section 6 renders the real cached CAD (all fifteen compressed fields, via the helper) and USD (seven legacy versions, via the tab) when present.
+- **test_macro_note_display.py** (102 checks) — the Macro Notes presentation change. Pure helpers: marker stripping (2–3 brackets, prose tokens left alone), `_split_compressed_note` on `#`/`##`/whitespace/case variants and five decoys that must not split, head/body split, hard line breaks and flag escaping. End-to-end through the tab (EUR fixture, since CAD has no macro_note configured): Latest shows the note’s own H1, As-of/Horizon on separate lines, PM COMPRESSED NOTE in a bordered container before Full Macro Note, `## ` sections after it, the compressed heading never repeated, no `st.code`, markers invisible, File header once; Previous/Archive keep their expanders and labels; a legacy-only file keeps the synthetic scope heading and invents no compressed block. Section 5 pins the untouched upstream calls; section 6 renders the real cached CAD (all fifteen compressed fields, via the helper) and USD (every legacy version in the cached file, via the tab) when present.
 - **test_macro_notes.py** (203 lines, 27 checks) — `_macro_note_versions` 5-tuple shape and end-date-desc sort; window-less blocks sink to bottom; end-to-end marker-file parsing; Weekly Monitor `index=0` "All weeks" default; Macro Notes scope-aware default; header rendered exactly once in `tab_macro_notes`.
 - **test_normalize.py** (48 lines, 17 checks) — `normalize_release_name` on a battery of titles: generic CPI, institutional CPI variants, U Mich, NY Fed, trimmed mean, HICP, PCE, PPI, import prices, low-confidence fallback.
 - **test_scope_reset.py** (232 lines, 92 checks) — `default_catalogue_country` per scope; `_SCOPE_RESET_KEYS` coverage (clears tab-local, preserves sidebar/global); `_reset_state_for_scope` clears, preserves, pre-seeds catalogue; PM scopes don't seed `cc_country`; `main()` wires `_handle_scope_change` before `st.tabs()`; `_handle_scope_change` short-circuits on unchanged scope.
 - **test_pmi_catalogue.py** (44 checks) — the PMI family and catalogue data loss. Fifteen real archive titles mapping to their distinct canonical names (all staying Growth/High so the "known releases only" filter can't hide them); the generic `PMI` / `ISM` fallbacks surviving; the five July-2026 US PMI releases getting five distinct catalogue keys; and `_catalogue_dedup` keeping both of two same-file releases that still share a key, while still collapsing a cross-file live/frozen pair (frozen winning), an exact duplicate event, and never collapsing period-less releases.
-- **test_pm_summary.py** (41 checks) — PM summaries under release headers. Extraction: all three / none / partial / multiline (value on the next line, `### 1. Reuters Data` stop), sub-labels removed, numbers kept, a later `PM FLASH:` inside the commentary ignored, two concatenated releases not bleeding, and every real latest-week EUR release yielding its own distinct summary. Rendering: header label and collapsed state unchanged, full raw block still inside the expander, exactly one caption placed after it with the three texts in order and no labels, default off, legacy and partial releases, expanded state, the real EUR archive (10 cards → 10 summaries, each directly under its card), and the PM view untouched.
+- **test_pm_summary.py** (44 checks) — PM summaries under release headers. Extraction: all three / none / partial / multiline (value on the next line, `### 1. Reuters Data` stop), sub-labels removed, numbers kept, a later `PM FLASH:` inside the commentary ignored, two concatenated releases not bleeding, and every real latest-week EUR release yielding its own distinct summary. Rendering: header label and collapsed state unchanged, full block inside the expander (article by default, verbatim `st.code` under Raw text), exactly one caption placed after it with the three texts in order and no labels, default off, legacy and partial releases, expanded state, the real EUR archive (10 cards → 10 summaries, each directly under its card), and the PM view untouched.
 - **test_week_recap.py** (64 checks) — the Week Recap tab. Includes the subsection picker: titles collected in document order, all parts shown by default, narrowing to one part keeping it and dropping the rest across every week, an empty selection explaining itself, a week missing the selected part saying so, and `_seed_recap_sections` pruning stale titles / falling back to all. `_recap_entries` ordering (newest first, window-less last, empty/None safe); `_recap_week_choices` capping; end-to-end render at 1/2/3/5 weeks asserting weeks stay **stacked** (no `columns()` call with an int spec at any count), the divider count is `n-1`, and order stays decreasing; both render modes (markdown by default, `st.code` under **Raw text**); `_escape_importance_flags` unit cases including the real-world `* **** **Employment Situation**` line; the skipped-week caption; a file with no section I; and that Week Recap is wired in as the first tab.
 - **test_week_sections_ai.py** (107 checks) — includes the markdown-prefix regression: bare / `#` / `##` / `###` / `####` all mapping by letter, a note mixing heading levels still yielding all nine sections, headers stripped of their marker, and hashed *numbered* sub-headings (`### 1. Reuters Data`) still staying out of the spine. the A–I lettered spine. Letter-is-the-identifier (including retitled sections and prose that merely starts with a letter); nine sections in document order; C bounded at D; D present when it holds only the no-tape sentinel; F under-filled below its "5" title; `###` subsections staying inside H and I; releases tagged by originating section; the compressed note's quoted release not becoming a phantom card; and the full backward-compat path mapping old unlettered headers onto D–G with `lettered=False`.
 - **test_weekly_defaults.py** (14 checks) — Weekly Monitor first-load defaults: a 6-week file offers *All weeks / Last 4 weeks / per-week* and opens on index 1 with exactly the four newest windows rendered, Note view opens on Release archive even though every week has an `I` (cards rendered, no compressed panels), manual picks on the shifted indices still work (0 = all six, 2 = the single newest), and a 3-week file has no *Last 4 weeks* option and opens on *All weeks*.

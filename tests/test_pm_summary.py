@@ -184,7 +184,14 @@ if not _STUB:
     print(f"\n{PASS} ok, {FAIL} fail")
     sys.exit(0 if FAIL == 0 else 1)
 
+from core.article import to_markdown  # noqa: E402
 from core.render import render_release_card  # noqa: E402
+
+
+def _plain(s):
+    """Text with Markdown escapes, emphasis marks and spacing removed."""
+    import re as _re
+    return _re.sub(r"[\\*#\s|-]+", "", s)
 import streamlit_app  # noqa: E402
 
 
@@ -194,11 +201,13 @@ def _rel(raw, title="GERMANY — PRODUCTION IN INDUSTRY (AUG)", date="7 Oct 2026
                    countries=["Germany"], themes=["Growth"], raw_block=raw, section="archive")
 
 
-def card(raw, **kw):
+def card(raw, raw_text=False, **kw):
     st.reset()
+    st.session_state["sb_raw_text"] = raw_text   # the sidebar's "Raw text" switch
     render_release_card(_rel(raw), **kw)
     calls = st.calls()
     return {
+        "markdown": [str(c[2][0]) for c in calls if c[1] == "markdown" and c[2]],
         "seq": [(c[0], c[1]) for c in calls],
         "expander": [str(c[2][0]) for c in calls if c[1] == "expander" and c[2]],
         "exp_kwargs": [c[3] for c in calls if c[1] == "expander"],
@@ -214,7 +223,17 @@ expect("header label unchanged (date | stars | title)",
        on["expander"] == ["7 Oct 2026  |  ***  |  GERMANY — PRODUCTION IN INDUSTRY (AUG)"],
        f"got {on['expander']}")
 expect("expander still collapsed by default", on["exp_kwargs"][0].get("expanded") is False)
-expect("full raw block still inside the expander", on["code"] and on["code"][0] == FULL)
+# Default: the block is rendered as an article (core.article.to_markdown), not
+# as a monospace block. With "Raw text" on it is the stored text, verbatim.
+expect("full block rendered as an article inside the expander",
+       on["code"] == [] and to_markdown(FULL) in on["markdown"])
+expect("article view loses no line of the block",
+       all(_plain(ln) in _plain(to_markdown(FULL)) for ln in FULL.split("\n") if ln.strip()))
+raw_on = card(FULL, raw_text=True, pm_summary=True)
+expect("Raw text on: full raw block verbatim in a code block",
+       raw_on["code"] == [FULL] and to_markdown(FULL) not in raw_on["markdown"])
+expect("Raw text on: header and summary unchanged",
+       raw_on["expander"] == on["expander"] and raw_on["root_captions"] == on["root_captions"])
 expect("exactly one summary caption, placed after the expander",
        len(on["root_captions"]) == 1 and on["seq"].index(("root", "expander")) < on["seq"].index(("root", "caption")),
        f"captions={on['root_captions']}")
@@ -230,12 +249,14 @@ expect("no labels in the summary",
 off = card(FULL)
 expect("pm_summary defaults to off: no summary caption even when fields exist",
        off["root_captions"] == [] and off["n_caption"] == 3)
-expect("default rendering otherwise identical (header, code)",
-       off["expander"] == on["expander"] and off["code"] == on["code"])
+expect("default rendering otherwise identical (header, body)",
+       off["expander"] == on["expander"] and off["markdown"] == on["markdown"])
 
 legacy = card(LEGACY, pm_summary=True)
 expect("legacy release with no fields: no extra caption, nothing else changes",
-       legacy["root_captions"] == [] and legacy["n_caption"] == 3 and legacy["code"] == [LEGACY])
+       legacy["root_captions"] == [] and legacy["n_caption"] == 3
+       and to_markdown(LEGACY) in legacy["markdown"]
+       and card(LEGACY, raw_text=True, pm_summary=True)["code"] == [LEGACY])
 
 partial = card(PARTIAL, pm_summary=True)
 expect("partial release: only the available text, no placeholder lines",
@@ -245,7 +266,7 @@ expect("partial release: only the available text, no placeholder lines",
 expanded = card(FULL, pm_summary=True, default_expanded=True)
 expect("expanded state: summary still rendered once, full content still present",
        len(expanded["root_captions"]) == 1 and expanded["exp_kwargs"][0].get("expanded") is True
-       and expanded["code"] == [FULL])
+       and to_markdown(FULL) in expanded["markdown"])
 
 # --- archive loop end-to-end on the real EUR week ---
 if _os.path.exists(real_path):

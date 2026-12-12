@@ -102,6 +102,80 @@ def _escape_plain(text):
     return _FLAG_RE.sub(lambda m: "\\" + "\\".join(m.group(1)), text)
 
 
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*\u2022\u2013]\s+|\d{1,3}[.)]\s+)\S")
+_LABEL_BAD_START_RE = re.compile(r"^\s*(?:[#>|`*\u2022\u2013-]|\d{1,3}[.)]\s)")
+
+
+def promote_list_labels(text):
+    """Bold a short stand-alone line that introduces a list.
+
+    Notes label their lists with a bare line ("Regime", "Scoreboard",
+    "Major Release Tape") and nothing marks it as a label, so it renders as
+    one more paragraph. A line qualifies when it stands between blank lines
+    (or opens the text), is at most 48 characters, carries no markup and no
+    closing punctuation, and the next content line is a list item. The words
+    are untouched; only "**" is added around them.
+    """
+    if not text:
+        return text
+    lines = text.split("\n")
+    fenced = False
+    for i, line in enumerate(lines):
+        label = line.strip()
+        if label.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue                    # preformatted text is left exactly as is
+        if not label or len(label) > 48 or _LABEL_BAD_START_RE.match(line):
+            continue
+        if label[-1] in ".:;,!?" or "**" in label or "http" in label.lower():
+            continue
+        if i > 0 and lines[i - 1].strip():
+            continue
+        k = i + 1
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        if k >= len(lines) or k > i + 2 or not _LIST_ITEM_RE.match(lines[k]):
+            continue
+        lead = line[:len(line) - len(line.lstrip())]
+        lines[i] = "%s**%s**" % (lead, label)
+        if k == i + 1:
+            lines[i] += "\n"          # a list needs a blank line above it
+    return "\n".join(lines)
+
+
+_CODE_SPAN_RE = re.compile(r"(`+[^`\n]*`+)")
+
+
+def escape_literals(text):
+    """Escape only `$` and `~`, leaving every other character alone.
+
+    For text that is already Markdown (the compressed week notes, the macro
+    notes): its own headings, bold and bullets must keep working, but a pair
+    of `$` would be typeset as LaTeX ("$105bn versus $108bn") and a pair of
+    `~` struck through ("Growth: ~ ... Labor: ~").
+    """
+    if not text or ("$" not in text and "~" not in text):
+        return text
+    out = []
+    fenced = False
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            out.append(line)
+            continue
+        if fenced:
+            out.append(line)        # code is shown verbatim; a backslash would print
+            continue
+        parts = _CODE_SPAN_RE.split(line)
+        out.append("".join(
+            part if k % 2 else part.replace("$", "\\$").replace("~", "\\~")
+            for k, part in enumerate(parts)
+        ))
+    return "\n".join(out)
+
+
 def escape_inline(text, *, shorten_links=True):
     """Escape one line of research text, turning bare URLs into links.
 
@@ -193,6 +267,25 @@ def _aligned_block(lines, i):
     return rows, j, _header_like(rows[0])
 
 
+def _is_numbered_title(lines, i, match):
+    """True when the numbered line at `i` is a short title on its own.
+
+    "1. Reuters Data" / "3. Comment - Economist Layer": short, no closing
+    punctuation, no asterisks, and neither neighbour is another numbered line
+    (which would make it a real list).
+    """
+    text = match.group(4).strip()
+    if len(text) > 60 or text[-1] in ".;:,?!" or "*" in text or "http" in text.lower():
+        return False
+    for step in (-1, 1):
+        k = i + step
+        while 0 <= k < len(lines) and not lines[k].strip():
+            k += step
+        if 0 <= k < len(lines) and _ORDERED_RE.match(lines[k]):
+            return False
+    return True
+
+
 def _guard(body):
     """Stop Markdown reading the start of a prose line as structure.
 
@@ -226,7 +319,8 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
       `min_heading_level` so a note's own `# Title` cannot outrank the page.
     * `- ` / `* ` / bullet-dot lines stay list items; `1. ` lines stay numbered.
     * `a | b | c` rows and whitespace-aligned columns become tables.
-    * Short lines ending in ":" are set in bold as lead-ins.
+    * Short lines ending in ":" are set in bold as lead-ins; so are a short
+      bare line that introduces a list and a lone "1. Title" line.
     * Consecutive short lines keep their line breaks; long lines are paragraphs.
     * URLs become links; `$`, `~`, `<`, backticks and importance flags are
       escaped so they print literally.
@@ -338,6 +432,15 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
             continue
 
         m = _ORDERED_RE.match(line)
+        if m and _is_numbered_title(lines, i, m):
+            # "1. Reuters Data" standing alone above its text is a sub-heading
+            # of a release, not the first item of a one-item list.
+            gap()
+            out.extend(["**%s%s %s**" % (m.group(2), m.group(3),
+                                         escape_inline(m.group(4), shorten_links=shorten_links)), ""])
+            prev = "heading"
+            i += 1
+            continue
         if m:
             if prev != "list":
                 gap()
@@ -380,4 +483,4 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
 
     while out and out[-1] == "":
         out.pop()
-    return "\n".join(out)
+    return promote_list_labels("\n".join(out))
