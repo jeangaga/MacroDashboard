@@ -50,12 +50,29 @@ def _write_cache(filename, text):
         pass
 
 
+# Set by invalidate_cache(): cached copies written before this moment are no
+# longer served as fresh. They remain on disk as the fallback for a failed
+# fetch, so an explicit refresh can never leave the app with less than it had.
+_INVALIDATED_AT = 0.0
+
+
+def invalidate_cache():
+    """Make the next load of every file go to GitHub.
+
+    Called by the sidebar's "Refresh from GitHub". Without it a refresh within
+    CACHE_TTL_SECONDS of the last download was answered from the disk cache
+    and never reached GitHub.
+    """
+    global _INVALIDATED_AT
+    _INVALIDATED_AT = time.time()
+
+
 def load_file(filename, *, force_refresh=False):
     now = time.time()
     cache = _read_cache(filename)
     if not force_refresh and cache is not None:
         text, mtime = cache
-        if now - mtime < CACHE_TTL_SECONDS:
+        if now - mtime < CACHE_TTL_SECONDS and mtime >= _INVALIDATED_AT:
             return LoadResult(filename=filename, text=text, source="cache", fetched_at=mtime)
     try:
         text = fetch_file(filename)

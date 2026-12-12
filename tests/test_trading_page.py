@@ -1,0 +1,430 @@
+"""The Trading tab, end to end through the offline streamlit stub.
+
+Covers: a complete file, a differently structured file, a currency with no
+file, an unstructured file, the raw-source view, research date vs retrieval
+time, independence from the WEEK-page sidebar filters, currency switching,
+the compressed-note fallback, tab order, and the refresh path in the loader.
+"""
+import inspect
+import os as _os
+import sys
+import tempfile
+import time
+
+_REPO_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+import streamlit as st  # noqa: E402
+
+if not getattr(st, "__version__", "").endswith("test-stub"):
+    print("  SKIP - needs the offline streamlit stub; run via `py run_tests.py`")
+    print("\n0 ok, 0 fail")
+    sys.exit(0)
+
+from core import loaders  # noqa: E402
+from core.loaders import LoadResult  # noqa: E402
+import streamlit_app  # noqa: E402
+
+PASS = 0
+FAIL = 0
+def expect(label, cond, detail=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  ok - {label}")
+    else:
+        FAIL += 1
+        print(f"  FAIL - {label}  {detail}")
+
+
+USD = """<<USD_TRADING_BEGIN>>
+
+USD — MACRO TRADING DESK
+Status: INITIALIZATION v1.0 — provisional pre-FOMC state
+Initialized / last analytical update: 9 December 2026, 07:35 Paris desk cutoff.
+
+PM FLASH
+USD-FLASH-TEXT job-light expansion at $4.25.
+
+A. RESEARCH BASELINE & COVERAGE
+USD-BASELINE-TEXT
+
+B. MACRO SCENARIO — 3–6 MONTHS
+USD-SCENARIO-TEXT
+
+C. MACRO IMPULSE — ROLLING 4–6 WEEKS
+USD-IMPULSE-TEXT
+
+D. RECENT MARKET DYNAMICS — LAST 3–5 TRADING DAYS
+USD-RECENT-TEXT
+
+E. YESTERDAY / TODAY — MARKET TAPE
+USD-TODAY-TEXT
+
+F. MARKET EXPECTATIONS, POSITIONING & TRADING THESIS
+USD-THESIS-TEXT
+
+G. FORWARD CATALYST MAP — PARIS TIME
+USD-CATALYST-TEXT
+
+OPEN RESEARCH GAPS
+USD-GAPS-TEXT
+METHODOLOGY FEEDBACK
+USD-METHOD-TEXT
+
+<<USD_TRADING_END>>
+"""
+
+EUR = USD.replace("USD", "EUR").replace("9 December 2026, 07:35", "8 December 2026, 18:00")
+
+TEMPLATE = """<<SEK_TRADING_BEGIN>>
+SEK — MACRO TRADING DESK
+Last analytical update: Not yet performed
+
+A. RESEARCH BASELINE & COVERAGE
+SEK-BASELINE-TEXT
+
+B. MACRO CATCH-UP
+SEK-CATCHUP-TEXT
+
+D. MARKET INTELLIGENCE
+SEK-INTEL-TEXT
+
+G. UPCOMING CATALYSTS & OPEN QUESTIONS
+SEK-CATALYST-TEXT
+
+H. COMPRESSED WEEK NOTE
+SEK-OWN-COMPRESSED-TEXT
+<<SEK_TRADING_END>>
+"""
+
+PROSE = "JPY desk note\n\nJPY-PROSE-TEXT with no sections at all.\n"
+
+USD_WEEK = (
+    "<<USD_WEEK_BEGIN>>\nDATA WINDOW: 29 Nov 2026 to 5 Dec 2026\n\n"
+    "A. USD WEEK - MACRO SYNTHESIS\n\nSynthesis prose.\n\n"
+    "I. COMPRESSED WEEK NOTE\n\n### Regime\nUSD-WEEK-COMPRESSED-TEXT\n<<USD_WEEK_END>>\n"
+)
+
+FETCHED = 1796913720.0   # 2026-12-10 14:42 UTC -- deliberately not the research date
+FILES = {}               # filename -> LoadResult
+
+
+def _fake_load_file(filename):
+    if filename in FILES:
+        return FILES[filename]
+    return LoadResult(filename=filename, text="", source="cache-stale",
+                      fetched_at=0.0, error=f"not found (404): {filename}")
+
+
+streamlit_app._load_file = _fake_load_file
+
+
+def put(filename, text, source="github", fetched_at=FETCHED, error=None):
+    FILES[filename] = LoadResult(filename=filename, text=text, source=source,
+                                 fetched_at=fetched_at, error=error)
+
+
+def render(scope, **state):
+    st.reset()
+    full = {"scope": scope, "view": "frozen_week", "levels": ["***", "****"],
+            "time_window": "All"}
+    full.update(state)
+    streamlit_app.tab_trading(full)
+    calls = st.calls()
+    text_of = lambda c: str(c[2][0]) if c[2] else ""   # noqa: E731
+    return {
+        "calls": calls,
+        "markdown": [text_of(c) for c in calls if c[1] == "markdown"],
+        "captions": [text_of(c) for c in calls if c[1] == "caption"],
+        "headers": [text_of(c) for c in calls if c[1] == "header"],
+        "expanders": [text_of(c) for c in calls if c[1] == "expander"],
+        "code": [text_of(c) for c in calls if c[1] == "code"],
+        "info": [text_of(c) for c in calls if c[1] == "info"],
+        "warning": [text_of(c) for c in calls if c[1] == "warning"],
+        "all_text": "\n".join(text_of(c) for c in calls),
+        "signature": [(c[0], c[1], text_of(c)) for c in calls],
+    }
+
+
+def section_headings(out):
+    return [m for m in out["markdown"] if m.startswith("### ")]
+
+
+def opened_by(out, text):
+    """Label of the expander / container most recently opened before the call
+    that renders `text` ("" if none). The stub records calls in order but not
+    nesting, so 'inside X' is read as 'X was the last box opened before it'.
+    """
+    last = ""
+    for _surface, method, body in out["signature"]:
+        if method == "expander":
+            last = body
+        elif method == "container":
+            last = "<container>"
+        if method in ("markdown", "code") and text in body:
+            return last
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 1. A complete Trading file
+# ---------------------------------------------------------------------------
+put("USD_TRADING.txt", USD)
+put("USD_WEEK.txt", USD_WEEK)
+out = render("USD")
+
+expect("page header names the scope and the brief", out["headers"] == ["USD - Trading Brief"], str(out["headers"]))
+expect("the note's own title is shown", "USD — MACRO TRADING DESK" in out["captions"])
+expect("reading sections appear in order, numbered",
+       section_headings(out) == ["### PM Flash", "### 1. Macro Scenario", "### 2. Macro Impulse",
+                                 "### 3. Recent Developments", "### 4. Yesterday / Today",
+                                 "### 5. Looking Ahead"], str(section_headings(out)))
+expect("each section shows its original header as written",
+       all(h in out["captions"] for h in [
+           "B. MACRO SCENARIO — 3–6 MONTHS", "C. MACRO IMPULSE — ROLLING 4–6 WEEKS",
+           "D. RECENT MARKET DYNAMICS — LAST 3–5 TRADING DAYS",
+           "E. YESTERDAY / TODAY — MARKET TAPE",
+           "F. MARKET EXPECTATIONS, POSITIONING & TRADING THESIS",
+           "G. FORWARD CATALYST MAP — PARIS TIME"]))
+order = [out["all_text"].index(t) for t in ["USD-FLASH-TEXT", "USD-SCENARIO-TEXT", "USD-IMPULSE-TEXT",
+                                            "USD-RECENT-TEXT", "USD-TODAY-TEXT", "USD-THESIS-TEXT",
+                                            "USD-CATALYST-TEXT"]]
+expect("section bodies are rendered in reading order", order == sorted(order), str(order))
+expect("Looking Ahead holds both F and G",
+       out["all_text"].index("### 5. Looking Ahead") < out["all_text"].index("USD-THESIS-TEXT")
+       < out["all_text"].index("USD-CATALYST-TEXT"))
+expect("PM Flash sits in its own bordered box",
+       opened_by(out, "USD-FLASH-TEXT") == "<container>"
+       and any(c[1] == "container" and c[3].get("border") for c in out["calls"]))
+expect("the reading sections are not inside any expander (open by default)",
+       all(opened_by(out, t) == "<container>" for t in ["USD-SCENARIO-TEXT", "USD-CATALYST-TEXT"]))
+expect("research text is rendered as an article, with '$' escaped",
+       any("USD-FLASH-TEXT job-light expansion at \\$4.25." in m for m in out["markdown"]))
+expect("reference sections are kept, collapsed",
+       all(e in out["expanders"] for e in ["A. RESEARCH BASELINE & COVERAGE", "OPEN RESEARCH GAPS",
+                                           "METHODOLOGY FEEDBACK"])
+       and all(c[3].get("expanded") is False for c in out["calls"] if c[1] == "expander"))
+expect("reference bodies are inside their own expanders",
+       opened_by(out, "USD-BASELINE-TEXT") == "A. RESEARCH BASELINE & COVERAGE"
+       and opened_by(out, "USD-GAPS-TEXT") == "OPEN RESEARCH GAPS"
+       and opened_by(out, "USD-METHOD-TEXT") == "METHODOLOGY FEEDBACK")
+expect("no content of the file is missing from the page",
+       all(t in out["all_text"] for t in ["USD-FLASH-TEXT", "USD-BASELINE-TEXT", "USD-SCENARIO-TEXT",
+                                          "USD-IMPULSE-TEXT", "USD-RECENT-TEXT", "USD-TODAY-TEXT",
+                                          "USD-THESIS-TEXT", "USD-CATALYST-TEXT", "USD-GAPS-TEXT",
+                                          "USD-METHOD-TEXT", "Status: INITIALIZATION v1.0"]))
+
+# ---------------------------------------------------------------------------
+# 2. Research date vs GitHub retrieval time
+# ---------------------------------------------------------------------------
+fact_labels = [str(c[2][0]) for c in out["calls"] if c[0].startswith("root.col") and c[1] == "caption"]
+fact_values = [str(c[2][0]) for c in out["calls"] if c[0].startswith("root.col") and c[1] == "markdown"]
+expect("three header facts, labelled",
+       fact_labels == ["Research as of", "Source file", "Retrieved from GitHub"], str(fact_labels))
+expect("research date is the note's own date, as written",
+       fact_values[0] == "**9 December 2026, 07:35 Paris desk cutoff**", fact_values[0])
+expect("source filename is shown", fact_values[1] == "**USD_TRADING.txt**", fact_values[1])
+expect("retrieval time is the download time, in UTC, with its origin",
+       fact_values[2] == "**10 Dec 2026, 14:42 UTC (fetched from GitHub)**", fact_values[2])
+expect("the two dates are not confused",
+       "10 Dec" not in fact_values[0] and "9 December" not in fact_values[2])
+
+put("USD_TRADING.txt", USD, source="cache", fetched_at=FETCHED)
+expect("a cached copy says so", "(from the local cache)" in render("USD")["all_text"])
+put("USD_TRADING.txt", USD, source="cache", fetched_at=None)
+expect("a missing retrieval time is reported, not invented",
+       "time not recorded" in render("USD")["all_text"])
+put("USD_TRADING.txt", USD)
+
+# ---------------------------------------------------------------------------
+# 3. Raw source view
+# ---------------------------------------------------------------------------
+expect("raw source expander is present and collapsed",
+       "Raw source  -  USD_TRADING.txt" in out["expanders"])
+expect("raw source is the stored file, byte for byte", out["code"] == [USD])
+expect("the only st.code on the page is the raw source, inside its expander",
+       len(out["code"]) == 1 and out["signature"][-1][1] == "code"
+       and opened_by(out, "<<USD_TRADING_BEGIN>>") == "Raw source  -  USD_TRADING.txt")
+
+# ---------------------------------------------------------------------------
+# 4. Independence from the WEEK-page sidebar filters
+# ---------------------------------------------------------------------------
+base = render("USD", levels=["***", "****"], view="frozen_week", time_window="All")["signature"]
+for label, kwargs in [("importance = **** only", {"levels": ["****"]}),
+                      ("importance = none", {"levels": []}),
+                      ("view = live week", {"view": "live_week"}),
+                      ("view = PM style", {"view": "pm_style"}),
+                      ("time window = last 4 weeks", {"time_window": "Last 4 weeks"})]:
+    expect(f"sidebar {label}: Trading page unchanged", render("USD", **kwargs)["signature"] == base)
+expect("the page tells the reader those filters do not apply",
+       any("apply to the research pages, not to this brief" in c for c in out["captions"]))
+
+# ---------------------------------------------------------------------------
+# 5. Compressed Week Note
+# ---------------------------------------------------------------------------
+comp = [e for e in out["expanders"] if e.startswith("Compressed Week Note")]
+expect("compressed note falls back to the WEEK file, labelled with its window",
+       comp == ["Compressed Week Note  -  data window 29 Nov 2026 to 5 Dec 2026"], str(comp))
+expect("the fallback names its source file",
+       any("From `USD_WEEK.txt`" in c for c in out["captions"]))
+expect("the WEEK note's text is shown inside that expander",
+       opened_by(out, "USD-WEEK-COMPRESSED-TEXT") == comp[0])
+del FILES["USD_WEEK.txt"]
+expect("no WEEK file -> no compressed section, and none invented",
+       not any(e.startswith("Compressed Week Note") for e in render("USD")["expanders"]))
+put("USD_WEEK.txt", USD_WEEK)
+
+# ---------------------------------------------------------------------------
+# 6. A currency with no Trading file
+# ---------------------------------------------------------------------------
+miss = render("CAD")
+expect("missing file: a clear availability message naming the scope and file",
+       len(miss["info"]) == 1 and "No Trading Brief has been published for **CAD** yet" in miss["info"][0]
+       and "`CAD_TRADING.txt`" in miss["info"][0], str(miss["info"]))
+expect("missing file: points to the existing research pages",
+       "Week Recap, Weekly Monitor, Macro Synthesis and Macro Notes" in miss["info"][0])
+expect("missing file: no sections, no raw view, nothing fabricated",
+       section_headings(miss) == [] and miss["code"] == [] and miss["expanders"] == [])
+expect("missing file: no other currency's research is shown",
+       "USD-" not in miss["all_text"] and "EUR-" not in miss["all_text"])
+expect("missing file: no warning (this is not an error)", miss["warning"] == [])
+
+FILES["NOK_TRADING.txt"] = LoadResult(filename="NOK_TRADING.txt", text="", source="cache-stale",
+                                      fetched_at=0.0, error="network error fetching x: timeout")
+net = render("NOK")
+expect("GitHub unreachable and no saved copy: a warning, not 'not published'",
+       len(net["warning"]) == 1 and "could not be retrieved" in net["warning"][0] and net["info"] == [])
+
+put("USD_TRADING.txt", USD, source="cache-stale", error="network error fetching x: timeout")
+stale = render("USD")
+expect("GitHub unreachable with a saved copy: note still shown, with a warning",
+       len(stale["warning"]) == 1 and "last copy that was retrieved" in stale["warning"][0]
+       and "USD-SCENARIO-TEXT" in stale["all_text"]
+       and "(last good copy, GitHub unreachable)" in stale["all_text"])
+put("USD_TRADING.txt", USD)
+
+pm = render("WEEKPM")
+expect("PM / shared scope: explained, nothing loaded or invented",
+       len(pm["info"]) == 1 and "shared PM file" in pm["info"][0] and section_headings(pm) == [])
+
+# ---------------------------------------------------------------------------
+# 7. A differently structured file
+# ---------------------------------------------------------------------------
+put("SEK_TRADING.txt", TEMPLATE)
+alt = render("SEK")
+expect("different structure: only the sections that exist, numbered from 1",
+       section_headings(alt) == ["### 1. Recent Developments", "### 2. Looking Ahead",
+                                 "### B. MACRO CATCH-UP"], str(section_headings(alt)))
+expect("different structure: an unrecognised section is shown open under its own title",
+       opened_by(alt, "SEK-CATCHUP-TEXT") == "")
+expect("different structure: the file's own compressed note is used, not the WEEK file's",
+       "Compressed Week Note" in alt["expanders"]
+       and opened_by(alt, "SEK-OWN-COMPRESSED-TEXT") == "Compressed Week Note")
+expect("different structure: research date shown as written",
+       any(str(c[2][0]) == "**Not yet performed**" for c in alt["calls"] if c[0] == "root.col0"))
+expect("different structure: nothing lost",
+       all(t in alt["all_text"] for t in ["SEK-BASELINE-TEXT", "SEK-CATCHUP-TEXT", "SEK-INTEL-TEXT",
+                                          "SEK-CATALYST-TEXT", "SEK-OWN-COMPRESSED-TEXT"]))
+
+# ---------------------------------------------------------------------------
+# 8. A malformed / unstructured file
+# ---------------------------------------------------------------------------
+put("JPY_TRADING.txt", PROSE)
+bad = render("JPY")
+expect("unstructured file: says so and shows the full note",
+       len(bad["info"]) == 1 and "full note is shown as written" in bad["info"][0]
+       and any("JPY-PROSE-TEXT" in m for m in bad["markdown"]))
+expect("unstructured file: no numbered sections are invented", section_headings(bad) == [])
+expect("unstructured file: research date reported as not stated",
+       any(str(c[2][0]) == "**Not stated in the file**" for c in bad["calls"] if c[0] == "root.col0"))
+expect("unstructured file: raw source still available", bad["code"] == [PROSE])
+
+put("CHF_TRADING.txt", "<<CHF_TRADING_BEGIN>>\n\n<<CHF_TRADING_END>>\n")
+empty = render("CHF")
+expect("a file with markers and nothing else does not raise",
+       empty["headers"] == ["CHF - Trading Brief"] and empty["code"] != [])
+
+# ---------------------------------------------------------------------------
+# 9. Currency switching
+# ---------------------------------------------------------------------------
+put("EUR_TRADING.txt", EUR)
+eur = render("EUR")
+expect("switching to EUR shows EUR's brief only",
+       eur["headers"] == ["EUR - Trading Brief"] and "EUR-SCENARIO-TEXT" in eur["all_text"]
+       and "USD-" not in eur["all_text"])
+expect("EUR carries its own research date",
+       any(str(c[2][0]) == "**8 December 2026, 18:00 Paris desk cutoff**"
+           for c in eur["calls"] if c[0] == "root.col0"))
+back = render("USD")
+expect("switching back shows USD's brief only",
+       "USD-SCENARIO-TEXT" in back["all_text"] and "EUR-" not in back["all_text"])
+
+st.session_state.clear()
+st.session_state["hdr_scope"] = "ZAR"
+streamlit_app._apply_header_scope()
+expect("header picker drives the sidebar scope widgets",
+       st.session_state.get("sb_group") == "EM currency" and st.session_state.get("sb_scope") == "ZAR")
+st.session_state["hdr_scope"] = "NOT_A_SCOPE"
+streamlit_app._apply_header_scope()
+expect("header picker ignores an unknown value", st.session_state.get("sb_scope") == "ZAR")
+
+# ---------------------------------------------------------------------------
+# 10. Navigation: Trading first, research tabs kept in their order
+# ---------------------------------------------------------------------------
+main_src = inspect.getsource(streamlit_app.main)
+names = ['"Trading"', '"Week Recap"', '"Weekly Monitor"', '"Macro Synthesis"', '"Macro Notes"',
+         '"Country Release Catalogue"']
+pos = [main_src.find(n) for n in names]
+expect("all six tabs are declared", all(p > 0 for p in pos), str(pos))
+expect("Trading is first and the research tabs keep their order", pos == sorted(pos), str(pos))
+expect("main() renders every tab",
+       all(f in main_src for f in ["tab_trading(state)", "tab_week_recap(state)",
+                                   "tab_weekly_monitor(state)", "tab_macro_synthesis(state)",
+                                   "tab_macro_notes(state)", "tab_country_release_catalogue()"]))
+expect("the Trading tab is read-only: no widget that writes anything",
+       not any(c[1] in ("button", "text_input", "text_area", "download_button", "form")
+               for c in out["calls"]))
+
+# ---------------------------------------------------------------------------
+# 11. Refresh from GitHub actually reaches GitHub
+# ---------------------------------------------------------------------------
+tmp = tempfile.mkdtemp()
+loaders.CACHE_DIR = __import__("pathlib").Path(tmp)
+fetches = []
+
+
+def _fake_fetch(filename, timeout=10.0):
+    fetches.append(filename)
+    return f"fresh {len(fetches)}"
+
+
+loaders.fetch_file = _fake_fetch
+loaders._write_cache("X_TRADING.txt", "old copy")
+r1 = loaders.load_file("X_TRADING.txt")
+expect("a fresh disk cache is served without fetching", r1.source == "cache" and fetches == [])
+loaders.invalidate_cache()
+r2 = loaders.load_file("X_TRADING.txt")
+expect("after a refresh the same file is fetched from GitHub",
+       r2.source == "github" and r2.text == "fresh 1" and fetches == ["X_TRADING.txt"])
+r3 = loaders.load_file("X_TRADING.txt")
+expect("the newly fetched copy is then served from cache",
+       r3.source == "cache" and r3.text == "fresh 1" and len(fetches) == 1)
+
+
+def _failing_fetch(filename, timeout=10.0):
+    raise loaders.GitHubFetchError("network error fetching x: timeout")
+
+
+loaders.fetch_file = _failing_fetch
+time.sleep(0.05)
+loaders.invalidate_cache()
+r4 = loaders.load_file("X_TRADING.txt")
+expect("a refresh that fails keeps the last good copy",
+       r4.source == "cache-stale" and r4.text == "fresh 1" and "network error" in (r4.error or ""))
+expect("the sidebar's refresh button invalidates the disk cache",
+       "invalidate_cache()" in inspect.getsource(streamlit_app.sidebar))
+
+print(f"\n{PASS} ok, {FAIL} fail")
+sys.exit(0 if FAIL == 0 else 1)

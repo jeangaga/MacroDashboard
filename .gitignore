@@ -54,3 +54,4 @@ _backups/
 Thumbs.db
 desktop.ini
 .claude/settings.local.json
+.claude/launch.json

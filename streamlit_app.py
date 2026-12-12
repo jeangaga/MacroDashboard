@@ -26,7 +26,8 @@ from core.config import (
     default_catalogue_country,
     sources_for_country,
 )
-from core.loaders import LoadResult, load_file, load_many
+from core.article import escape_inline, to_markdown
+from core.loaders import LoadResult, invalidate_cache, load_file, load_many
 from core.normalize import (
     catalogue_key,
     dedup_releases,
@@ -61,6 +62,17 @@ from core.render import (
     source_badge,
 )
 from core.search import filter_releases
+from core.trading import (
+    READING_ROLES,
+    ROLE_APPENDIX,
+    ROLE_BASELINE,
+    ROLE_COMPRESSED,
+    ROLE_FLASH,
+    ROLE_OTHER,
+    ROLE_TITLES,
+    parse_trading_note,
+    trading_filename,
+)
 from utils.text import parse_release_date
 
 st.set_page_config(
@@ -136,6 +148,11 @@ def sidebar():
         key="sb_scope",
     )
 
+    st.sidebar.divider()
+    st.sidebar.caption(
+        "Research page filters. They drive the Weekly Monitor and do not "
+        "change the Trading brief."
+    )
     st.sidebar.subheader("View")
     views = _available_views(scope)
     if views:
@@ -172,6 +189,7 @@ def sidebar():
     st.sidebar.divider()
     if st.sidebar.button("Refresh from GitHub", use_container_width=True, key="sb_refresh"):
         st.session_state["refresh_token"] = _refresh_token() + 1
+        invalidate_cache()
         st.cache_data.clear()
         st.rerun()
     st.sidebar.caption(f"Cache token: {_refresh_token()}")
@@ -184,9 +202,203 @@ def sidebar():
     }
 
 
+# --- Trading tab ------------------------------------------------------------
+#
+# The landing page: the scope's Trading Brief (`<CCY>_TRADING.txt`), laid out
+# for a quick investment read. Read-only -- the page shows what the file says,
+# in the file's own words, and adds nothing to it.
+#
+# It depends on the sidebar for the scope and nothing else: View, Importance
+# and Time window belong to the WEEK-file pages and must not hide or reshape
+# a Trading note.
+
+# Research pages a reader can go to when a scope has no Trading Brief.
+_RESEARCH_TAB_NAMES = "Week Recap, Weekly Monitor, Macro Synthesis and Macro Notes"
+
+
+def _trading_not_found(error):
+    """True when GitHub answered that the file does not exist (as opposed to
+    being unreachable)."""
+    return bool(error) and "404" in str(error)
+
+
+def _retrieval_stamp(result):
+    """When this copy of the file was downloaded from GitHub, in UTC.
+
+    This is a property of the download, not of the research: the date of the
+    analysis is whatever the note itself states, and the two are shown apart.
+    """
+    how = {
+        "github": "fetched from GitHub",
+        "cache": "from the local cache",
+        "cache-stale": "last good copy, GitHub unreachable",
+    }.get(result.source, result.source or "")
+    if not result.fetched_at:
+        return ("time not recorded" + (f" ({how})" if how else ""))
+    when = _dt.datetime.fromtimestamp(result.fetched_at, _dt.timezone.utc)
+    stamp = f"{when.day} {when.strftime('%b %Y, %H:%M')} UTC"
+    return f"{stamp} ({how})" if how else stamp
+
+
+def _latest_compressed_week_note(scope):
+    """(label, body, filename) -- the newest section I of the scope's WEEK file.
+
+    Used for the Trading page's Compressed Week Note when the Trading file
+    carries none of its own. Same source and ordering as the Week Recap tab.
+    Returns ("", "", filename) when there is nothing to show.
+    """
+    filename = SCOPE_FILES.get(scope, {}).get("frozen_week", "")
+    if not filename:
+        return "", "", ""
+    result = _load_file(filename)
+    if not result.text:
+        return "", "", filename
+    blocks = extract_blocks(result.text, source_file=result.filename)
+    scope_blocks = [b for b in blocks if b.region == scope] or blocks
+    for entry in _recap_entries(scope_blocks):
+        if entry["body"]:
+            return entry["label"] or "", entry["body"], filename
+    return "", "", filename
+
+
+def _render_trading_body(section):
+    """One section's text, as an article. An empty section says so."""
+    body = to_markdown(section.body)
+    if body:
+        st.markdown(body)
+    else:
+        st.caption("This section is empty in the source file.")
+
+
+def tab_trading(state):
+    """TRADING: the scope's Trading Brief, structured for a quick read."""
+    scope = state["scope"]
+    st.header(f"{scope} - Trading Brief")
+
+    if scope in PM_SCOPES:
+        st.info(
+            f"Trading Briefs are written per currency or region. `{scope}` is a "
+            "shared PM file, so it has none. Pick a currency or region to read "
+            f"its brief, or open `{scope}` in the Weekly Monitor."
+        )
+        return
+
+    filename = trading_filename(scope)
+    result = _load_file(filename)
+
+    if not result.text:
+        if _trading_not_found(result.error) or not result.error:
+            st.info(
+                f"No Trading Brief has been published for **{scope}** yet "
+                f"(`{filename}` is not in the research repository). "
+                f"The existing research for {scope} is available now in the "
+                f"{_RESEARCH_TAB_NAMES} tabs."
+            )
+        else:
+            st.warning(
+                f"`{filename}` could not be retrieved from GitHub and there is "
+                f"no saved copy to fall back on. {result.error}"
+            )
+            st.caption(f"Other research for {scope}: {_RESEARCH_TAB_NAMES} tabs.")
+        return
+
+    if result.error:
+        st.warning(
+            "GitHub could not be reached, so this is the last copy that was "
+            f"retrieved. {result.error}"
+        )
+
+    note = parse_trading_note(result.text, scope=scope, source_file=filename)
+
+    # Header: the note's own title, then the three facts a reader needs before
+    # trusting the page -- how old the analysis is, which file it is, and when
+    # that file was downloaded. The first and last are different things.
+    if note.title:
+        st.caption(note.title)
+    facts = st.columns(3)
+    facts[0].caption("Research as of")
+    if note.as_of:
+        facts[0].markdown(f"**{escape_inline(note.as_of)}**")
+    else:
+        facts[0].markdown("**Not stated in the file**")
+    facts[1].caption("Source file")
+    facts[1].markdown(f"**{filename}**")
+    facts[2].caption("Retrieved from GitHub")
+    facts[2].markdown(f"**{_retrieval_stamp(result)}**")
+    if note.header_lines:
+        # The note's own header lines, verbatim (status, cutoffs, windows).
+        st.caption("  \n".join(escape_inline(ln) for ln in note.header_lines))
+
+    st.caption(
+        "Shown as written in the source file. The sidebar's View, Importance "
+        "and Time window filters apply to the research pages, not to this brief."
+    )
+
+    if not note.structured:
+        st.info(
+            "This file does not use the lettered section layout, so the full "
+            "note is shown as written."
+        )
+        st.markdown(to_markdown(note.text))
+    else:
+        flash = note.by_role(ROLE_FLASH)
+        if flash:
+            with st.container(border=True):
+                for s in flash:
+                    st.markdown(f"### {ROLE_TITLES[ROLE_FLASH]}")
+                    _render_trading_body(s)
+
+        number = 0
+        for role in READING_ROLES:
+            sections = note.by_role(role)
+            if not sections:
+                continue
+            number += 1
+            st.markdown(f"### {number}. {ROLE_TITLES[role]}")
+            for s in sections:
+                st.caption(s.header)
+                _render_trading_body(s)
+
+        # Sections the layout does not recognise are still part of the note:
+        # shown open, under their own titles, after the reading sections.
+        for s in note.by_role(ROLE_OTHER):
+            st.markdown(f"### {escape_inline(s.header)}")
+            _render_trading_body(s)
+
+        # Compressed Week Note: the Trading file's own if it has one, else the
+        # newest compressed note of the scope's WEEK file, labelled as such.
+        own = note.by_role(ROLE_COMPRESSED)
+        if own:
+            with st.expander(ROLE_TITLES[ROLE_COMPRESSED], expanded=False):
+                for s in own:
+                    st.caption(s.header)
+                    _render_trading_body(s)
+        else:
+            label, body, week_file = _latest_compressed_week_note(scope)
+            if body:
+                title = ROLE_TITLES[ROLE_COMPRESSED]
+                if label:
+                    title += f"  -  data window {label}"
+                with st.expander(title, expanded=False):
+                    st.caption(
+                        f"From `{week_file}`, the latest finalized week. The "
+                        "Trading file has no compressed note of its own."
+                    )
+                    st.markdown(to_markdown(body, min_heading_level=4))
+
+        # Reference material: kept, collapsed.
+        for s in note.by_role(ROLE_BASELINE) + note.by_role(ROLE_APPENDIX):
+            with st.expander(s.header, expanded=False):
+                _render_trading_body(s)
+
+    with st.expander(f"Raw source  -  {filename}", expanded=False):
+        st.caption("The file exactly as stored, for verification.")
+        st.code(result.text, language="text", wrap_lines=True)
+
+
 # --- Week Recap tab ---------------------------------------------------------
 #
-# The landing tile: section I (COMPRESSED WEEK NOTE) of the most recent weeks,
+# Section I (COMPRESSED WEEK NOTE) of the most recent weeks,
 # stacked newest-first so you read back through time by scrolling down. Two
 # weeks by default -- the comparison the note is usually read for.
 _RECAP_WEEK_OPTIONS = [1, 2, 3, 4, 6, 8]
@@ -1572,26 +1784,64 @@ def _handle_scope_change(scope):
     return True
 
 
+def _apply_header_scope():
+    """on_change for the header picker: drive the sidebar's own scope widgets.
+
+    The sidebar (`sb_group` + `sb_scope`) stays the single source of truth;
+    the header picker only writes to it. Runs as a widget callback, i.e.
+    before the next script run instantiates the sidebar widgets.
+    """
+    picked = st.session_state.get("hdr_scope")
+    if picked in SCOPE_GROUP:
+        st.session_state["sb_group"] = SCOPE_GROUP[picked]
+        st.session_state["sb_scope"] = picked
+
+
+def _header_scope_picker(container, scope):
+    """Currency / region picker in the page header.
+
+    Same choice as the sidebar, reachable without opening it -- on a phone
+    the sidebar is collapsed by default. Mirrors the sidebar scope on every
+    run, so the two can never disagree.
+    """
+    st.session_state["hdr_scope"] = scope
+    container.selectbox(
+        "Currency / region",
+        options=ALL_SCOPES,
+        format_func=_scope_label,
+        key="hdr_scope",
+        on_change=_apply_header_scope,
+        help="Same selection as the sidebar scope.",
+    )
+
+
 def main():
     state = sidebar()
     # Scope is global. The moment it changes, every tab forgets its prior
     # widget state and re-derives defaults from the new scope.
     _handle_scope_change(state["scope"])
 
-    st.title("Macro FX Feed Dashboard")
-    st.caption(
+    head = st.columns([3, 1])
+    head[0].title("Macro FX Feed Dashboard")
+    head[0].caption(
         "Structured macro terminal over the GitHub-hosted archive. "
-        "Sidebar scopes the view across all tabs."
+        "The selected scope drives every tab."
     )
+    _header_scope_picker(head[1], state["scope"])
     st.caption(f"Current scope: `{state['scope']}`")
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    # Trading first: st.tabs opens on its first tab, so this is the landing
+    # page. The five research tabs follow in their original order.
+    tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
+        "Trading",
         "Week Recap",
         "Weekly Monitor",
         "Macro Synthesis",
         "Macro Notes",
         "Country Release Catalogue",
     ])
+    with tab0:
+        tab_trading(state)
     with tab1:
         tab_week_recap(state)
     with tab2:
