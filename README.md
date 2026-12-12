@@ -54,16 +54,23 @@ reports (see *Research status* below).
      date and a status, and a last row for the GitHub retrieval. Under it,
      collapsed, **Optional sources & technical details**. See *Research
      status* below;
-   - the note's own header lines, as written;
+   - two or three lines of the note's own header: the research date and the
+     horizon as written, and any line in which the file states a limit on
+     its own reliability;
+   - **section links** (PM Flash · Macro Scenario · ...), only for the
+     sections this brief has;
    - **PM Flash**, when the file has one;
    - **1. Macro Scenario**, **2. Macro Impulse**, **3. Recent Developments**,
      **4. Yesterday / Today**, **5. Looking Ahead** - numbered from the
-     sections actually present, each under its original header;
+     sections actually present. Dated events, analytical labels and the
+     file's own importance flags are set apart; see *Trading brief
+     formatting* below;
    - **Compressed Week Note**, collapsed: the Trading file's own if it has
      one, otherwise the newest section `I` of the scope's WEEK file, labelled
      with the file it came from;
-   - reference sections (research baseline, open gaps, methodology,
-     maintenance rules), collapsed;
+   - **Research metadata & audit**, collapsed: the file's header exactly as
+     written and the reference sections (research baseline, open gaps,
+     methodology, maintenance rules);
    - **Raw source**: the stored file, verbatim.
 
    Sections are recognised by the words in their title, not by letter or
@@ -127,6 +134,111 @@ bare `****` importance flags) are escaped so they print as written.
 **Raw text (all tabs)** in the sidebar switches every research block back to
 the stored text in a monospace box, exactly as the app showed it before. The
 catalogue's text export is always monospace, since it exists to be copied.
+
+## Trading brief formatting
+
+The Trading files are dense plain text. The page gives them a reading
+structure - and changes nothing else. `core/event_format.py` (pure, no
+Streamlit) adds Markdown around what the file already says; it never
+summarises, rewrites, reorders, drops or invents text, makes no judgement
+about importance or direction, and emits no HTML. A test accounts for every
+word, every number and every importance flag of every section, in order
+(`tests/test_event_format.py`), including on every real Trading file in the
+local cache.
+
+**Rule of thumb: when a structure is not recognised with confidence, the
+line is shown exactly as the standard renderer shows it.**
+
+### Dated events
+
+A paragraph or list item that *opens* with a date is an event.
+
+| The file writes | Shown as |
+|---|---|
+| `10 Nov Alpha October survey: confidence -7 ...` | date chip, **title**, then the commentary on the next line |
+| `12 Nov — Institute expectations: trimmed mean ...` | the same (the dash is punctuation) |
+| `9 Dec Asia session: ...`, `9 Dec 17:20 CET market refresh: ...` | date chip, **session / time title**, commentary |
+| `9 Dec: Bank holds ...`, `23 Oct flash composite 52.4 ...` | date chip, then the text on the same line - no title is invented |
+| `Tuesday 8 Dec: ...`, `2–5 Nov: ...`, `29 Nov–5 Dec: ...`, `October 8 ...`, `9 December 2026 ...`, `2026-12-09 ...` | the whole date expression is the chip |
+| several dated sentences in one paragraph (a compressed tape) | each sentence-opening date becomes a chip; the sentences stay where they are |
+| `- 12 Nov CPI 0.31% ...` | the list item keeps its bullet; the date becomes a chip |
+
+A **title** is only what the file writes between the date and a colon, and
+only when it reads as one: at most 14 words / 90 characters, opening with a
+capital or a figure, no sentence break, no link. `9 Nov reference: ...` keeps
+"reference:" in the text.
+
+Not events, left as written: a date inside a sentence ("revised on 9 Dec"),
+a row of quotes (`1 Dec 1.2345`, `4 Dec 2.3456 (fixing)`), a table row, a
+later date that is *earlier* than the event's own (a reference to a previous
+release), a paragraph that opens with Markdown bold. The year is never added:
+a date is shown with a year only when the file wrote one. Dates are upper-cased
+by the stylesheet only; the text on the page is the file's.
+
+Events are formatted in Macro Impulse, Recent Developments, Yesterday /
+Today, Looking Ahead and in sections the layout does not recognise. They are
+**not** formatted in the Macro Scenario (structural prose, where "Previous 3
+Nov scenario" is not an event), in PM Flash, or in the reference sections.
+
+### Importance
+
+`*` to `****` become one to four stars, **only** where the file wrote them:
+before or after the date of an event, in a `date | **** | event | commentary`
+row, at the start of a list item, or alone in a table cell. A range
+(`** / ***`) and a note next to the flag are kept. No event without a flag
+ever gets stars, and Markdown bold is never read as a flag. Today only the
+BRL and MXN briefs carry flags.
+
+### Analytical labels
+
+A paragraph that opens with a short label and a colon (`Growth: ...`,
+`Positioning: ...`) gets the label marked. A label in
+`TRADING_ANALYTICAL_LABELS` (`core/config.py` - Growth, Labour / Labor,
+Inflation, Monetary policy, Fiscal, External, Financial conditions, Base
+case, Alternatives, Invalidation, Red Team, State transition, Scoreboard,
+Positioning, ...) becomes a small sub-heading when its paragraph is at least
+`TRADING_LABEL_HEADING_MIN_BODY` characters long (140); any other label, or a
+short one, is set in bold at the start of its line. A label is recognised
+only at the start of a paragraph - the same word later in a sentence is
+prose. The body text is never touched. PM Flash gets bold labels only, never
+headings.
+
+`CAPS HEADING (with a lower-case note)` is a heading. Rows written
+`Growth ~ | evidence` with no header row are shown as label lines rather
+than as a table whose first entry poses as the column names. The app adds no
+signal, colour or arrow to a scoreboard: the marks shown are the file's.
+
+### Section titles, links and header
+
+- One title per section (`2. Macro Impulse`). The source header is not
+  repeated under it; what it adds is kept as a sub-title, as written
+  (`ROLLING 4–6 WEEKS`). When two source sections share a title (Looking
+  Ahead holds expectations and the catalyst map) each keeps its own title as
+  a sub-heading. A section the layout does not recognise keeps its header.
+- The section links are ordinary in-page links to the headings' anchors
+  (`#macro-impulse`): a click scrolls the browser and nothing reruns. Anchors
+  are fixed per role (`ROLE_ANCHORS` in `core/trading.py`), so they are the
+  same for every currency and always point at the brief on screen.
+- Above the brief: `Research as of` (the file's own wording), the horizon
+  line, and every header line that states a caveat - `Limitations:`,
+  `Research completion:`, `Completion gate:`, `Caveats:`, or a `Status:`
+  line containing words such as provisional, incomplete, partial, gaps,
+  unverified. Everything else in the header (initialisation time, the FX
+  indication, disclaimers) is in **Research metadata & audit**, in full. An
+  FX indication is never promoted to the top of the page: it is a quote
+  recorded at the research cutoff, not a live price.
+- Yesterday / Today carries "Market tape as of the research cutoff: <date>"
+  and Looking Ahead "Outlook as of the research cutoff: <date>", both using
+  the file's own research date and shown only when it states one. The app
+  does not mark catalysts as past and does not look up outcomes.
+
+### What depends on the research prompt
+
+Everything above works on the files as they are written today. Three things
+would get better only if the Trading prompt changed, and the app does not
+fake them in the meantime: titles for events written without one (most
+compressed-tape lines), importance flags outside BRL and MXN, and a
+row-per-indicator scoreboard where the file writes one sentence.
 
 ## Research status
 
@@ -280,11 +392,17 @@ LIVE_WEEK_DATA_END / LIVE_WEEK_SOURCE_VERSION   (only if LIVE WEEK was used)
   `#F7F8FA`, text `#1F2937`).
 - `assets/style.css` adds spacing, heading hierarchy, a readable line length,
   wrapping for long URLs and a phone breakpoint. It selects on Streamlit's
-  `data-testid` attributes and ARIA roles, plus one keyed container
+  `data-testid` attributes and ARIA roles, plus keyed containers
   (`.st-key-research-status`, the Research status panel, so its table can
-  wrap on a phone) - never on generated class names. If a selector ever
-  stops matching, the app falls back to the plain themed Streamlit look and
-  keeps working.
+  wrap on a phone; `.st-key-trading-nav`, `.st-key-trading-brief` and
+  `.st-key-trading-flash` for the Trading brief) - never on generated class
+  names. If a selector ever stops matching, the app falls back to the plain
+  themed Streamlit look and keeps working.
+- The Trading brief has its own type scale, scoped to its container so the
+  research tabs are unchanged: section title 21px with a rule above, label
+  sub-heading 16.5px, text 15px at 1.6 line height in a 104-character
+  column, date chips 12px. In its tables figures never break across lines
+  and long commentary cells wrap.
 - `core/theme.py` injects the stylesheet and the page header. These two static
   strings are the only use of `unsafe_allow_html` in the app; research text
   never goes through it (enforced by `tests/test_research_rendering.py`).
@@ -443,8 +561,10 @@ view switch away, and has its own Week Recap tab.
 py run_tests.py
 ```
 
-Runs all 32 suites in `tests/` offline and prints one summary
-(currently **1583 assertions, 0 failures**). Exits non-zero if anything
+Runs all 34 suites in `tests/` offline and prints one summary
+(currently **1791 assertions, 0 failures** on a machine whose `data/cache`
+holds research files; a few checks read those and are skipped, with a
+message, where the cache is empty). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |
@@ -459,7 +579,7 @@ goes live. See *Development and synchronization workflow* below.
 
 ### Why there's a streamlit stub
 
-Thirteen suites import `streamlit_app`, which needs `st.cache_data`,
+Twenty suites import `streamlit_app`, which needs `st.cache_data`,
 `st.rerun` and row-selection `st.dataframe`. Any streamlit older than
 ~1.30 can't import it at all, so those suites were unrunnable on an old
 local interpreter.

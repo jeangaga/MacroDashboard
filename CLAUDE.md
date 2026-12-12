@@ -118,6 +118,40 @@ explicitly:
   - The app never writes metadata into the research repository. The
     `AS_OF:` / `CATCHUP_THROUGH:` / `..._VERSION:` keys are read if a file
     has them and are not required.
+- **Trading brief formatting (`core/event_format.py`, Trading tab only).**
+  The formatter adds Markdown around what a Trading file already says and
+  nothing else.
+  - It never summarises, rewrites, reorders, drops or invents text: no
+    invented event title, no invented year, no inferred importance, signal,
+    colour or direction, no "elapsed" marking of catalysts, no outcomes.
+    `account(source, markdown)` must report nothing for every section of
+    every real Trading file; `tests/test_event_format.py` runs it on the
+    local cache. Do not relax that check to make a formatting idea pass.
+  - When a structure is not recognised with confidence, return None and let
+    the standard renderer show the line. Prefer an unformatted line to a
+    wrong one; do not grow the date or title grammar into a language parser.
+  - Stars come only from the file's own `*`..`****` flags. Markdown bold is
+    not a flag.
+  - Labels are recognised only at the start of a paragraph; the vocabulary
+    and the per-role policy live in `core/config.py`
+    (`TRADING_ANALYTICAL_LABELS`, `TRADING_FORMAT`,
+    `TRADING_LABEL_HEADING_MIN_BODY`), not in the rendering code.
+  - Events are not formatted in the Macro Scenario, PM Flash or the
+    reference sections.
+  - The five research tabs must not change: `to_markdown(..., enrich=None)`
+    keeps its exact output, `render_trading_text` is called only by
+    `_render_trading_body`, and every Trading CSS rule is scoped to a
+    `st-key-trading-*` container (all three are tested).
+  - Section links are plain Markdown links to `st.subheader(..., anchor=...)`
+    anchors from `ROLE_ANCHORS`. No JavaScript, no components, no widgets.
+  - Header lines that state a caveat stay visible above the brief; the rest
+    of the header goes to "Research metadata & audit" in full, never dropped.
+    A quote recorded in the header is never shown as a live price.
+  - Changing the MACRO TRADING prompt or any research file is out of scope
+    for the app.
+- Tests that read real research from `data/cache` must be written against
+  the file's own content, not against one snapshot of it: the research
+  changes every week.
 - Visual changes: check 1440, 1024, 390 and 360 px in the browser (no
   page-level horizontal scroll) before pushing. Styling lives in
   `.streamlit/config.toml` and `assets/style.css`; select on `data-testid`

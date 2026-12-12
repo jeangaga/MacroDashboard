@@ -21,7 +21,8 @@ streamlit_app.py         (UI entry point - 1025 lines)
         +--> core/normalize.py     release-name canonicalization + dedup
         +--> core/search.py        filter/sort/command-parse
         +--> core/render.py        Streamlit widget helpers
-        |       \-- core/article.py   research text -> safe Markdown
+        |       +-- core/article.py   research text -> safe Markdown
+        |       \-- core/event_format.py  Trading sections: events, labels, flags
         +--> core/trading.py       TRADING file -> TradingNote (own parser)
         +--> core/freshness.py     Research status: dates, ages, incorporation
         +--> core/theme.py         title, stylesheet (assets/style.css), header
@@ -60,6 +61,7 @@ group -> Streamlit render.
 | `core/render.py` | `core.{article, config, loaders, parsers}`, `utils.text` | streamlit | Streamlit |
 | `core/article.py` | — | re | none (pure) |
 | `core/trading.py` | `core.article` | re, datetime, dataclasses | none (pure) |
+| `core/event_format.py` | `core.{article, config}` | re, dataclasses | none (pure) |
 | `core/freshness.py` | `core.{article, config, parsers, trading}`, `utils.text` | re, datetime, dataclasses | none (pure) |
 | `core/theme.py` | `core.config` | streamlit, html | reads `assets/style.css` |
 | `core/search.py` | `core.{config, parsers}`, `utils.text` | pandas | none (pure) |
@@ -154,11 +156,16 @@ is exactly the case it exists for.
   `_load_file` cache as every other tab, parses it with
   `core.trading.parse_trading_note`, and renders: the note title; the
   **Research status** panel and its collapsed technical section (below);
-  the note's own header lines; PM Flash in a bordered container; the reading roles numbered
-  from 1 in `READING_ROLES` order, each section under its original header;
-  unrecognised (`ROLE_OTHER`) sections open under their own headers; a
-  collapsed Compressed Week Note; baseline and appendix sections as collapsed
-  expanders; and a **Raw source** expander (`st.code` of the stored file).
+  the compact header (`_render_trading_header`); the section links
+  (`_render_trading_nav`); then, inside the keyed container `trading-brief`:
+  PM Flash in a bordered keyed container (`trading-flash`) and the reading
+  roles numbered from 1 in `READING_ROLES` order, each a
+  `st.subheader(title, anchor=ROLE_ANCHORS[role])` followed by a caption
+  (the sub-title from `section_subtitle` and the cutoff note) and the
+  section bodies; unrecognised (`ROLE_OTHER`) sections open under their own
+  headers; then a collapsed Compressed Week Note; the collapsed **Research
+  metadata & audit** expander (`_render_trading_metadata`); and a **Raw
+  source** expander (`st.code` of the stored file).
   Branches: PM scope → `st.info` (no panel, nothing loaded); no text and a
   404 → the panel for the layers that exist, then `st.info` "No Trading
   Brief has been published for X yet"; no text and another error →
@@ -182,8 +189,25 @@ is exactly the case it exists for.
   of the newest section `I` in `SCOPE_FILES[scope]["frozen_week"]`, reusing
   `_recap_entries`. Used only when the Trading file has no compressed section
   of its own; the expander says which file it came from.
-- `_render_trading_body(section)` — `render_research_text(section.body)`, or an
-  "empty in the source file" caption.
+- `_render_trading_body(section)` — `render_trading_text(section.body,
+  section.role)`, or an "empty in the source file" caption. The only caller
+  of the Trading renderer in the app.
+- `_trading_nav(note)` / `_render_trading_nav(note)` — `[(title, anchor)]` of
+  the reading sections the brief has, shown as one Markdown line of
+  `[Title](#anchor)` links in the keyed container `trading-nav`. No widget,
+  no callback, no script: the browser scrolls, nothing reruns. Skipped when
+  fewer than two sections exist.
+- `_render_trading_header(note, summary)` — one caption with `Research as
+  of` (the file's wording) and the horizon line, then one caption per caveat
+  line from `core.trading.header_summary`.
+- `_render_trading_metadata(note, filename, sections)` — the collapsed
+  expander: every header line as written, the source-file and sidebar-filter
+  notes, then the baseline / appendix sections under `####` headings.
+- `_cutoff_note(role, note)` — "Market tape as of the research cutoff: ..."
+  (Yesterday / Today) and "Outlook as of the research cutoff: ..." (Looking
+  Ahead); empty when the file states no research date.
+- `TRADING_NAV_KEY`, `TRADING_BRIEF_KEY`, `TRADING_FLASH_KEY` — the keys of
+  the containers `assets/style.css` scopes the Trading styles to.
 - `_header_scope_picker(container, scope)` / `_apply_header_scope()` — the
   **Currency / region** selectbox in the page header (`hdr_scope`, all of
   `ALL_SCOPES`). It is overwritten with the sidebar scope on every run, and
@@ -370,6 +394,8 @@ and confidence. **Pure, regression-tested.**
 All functions touch `st.*`.
 
 - `render_research_text(text, *, empty="(no content)")` — **the one place research text is displayed** on the research pages. Default: `st.markdown(to_markdown(text))`, an article. With the sidebar switch on (`raw_text_mode()`, session key `RAW_TEXT_KEY`): `st.code(text)`, the stored text verbatim, as every block was shown before V2. Used by `render_block`, `render_release_card`, `render_central_bank_tape`, `render_week_summary`, `render_week_note_sections`, the Macro Synthesis expanders, the catalogue's raw blocks and the Trading sections. The catalogue export stays `st.code` (it exists to be copied).
+- `render_trading_text(text, role, *, empty="(no content)")` — the same contract for one section of a Trading Brief: `st.markdown(trading_markdown(text, role))`, or `st.code(text)` in raw-text mode. Called only from `streamlit_app._render_trading_body`.
+- `keyed_container(key, **kwargs)` — `st.container(key=...)` → CSS class `st-key-<key>`; a plain container on Streamlit < 1.39.
 - `source_badge(result)` — formats `LoadResult` source + timestamp.
 - `importance_chip(flag)` — formats importance flag with label.
 - `render_block(block, *, min_importance=None, levels=None)` — block header + filtered release cards or raw code dump.
@@ -389,11 +415,12 @@ as an article. It only **adds or escapes** markup — it never drops, reorders o
 rewrites content — and it emits **no HTML**, so the result is always rendered
 with Streamlit's default `unsafe_allow_html=False`.
 
-- `to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=True)` — the converter. Strips `<<..._BEGIN/END>>` marker lines; ALL-CAPS heading lines → `####`; authored `#` headings kept but demoted to at most `min_heading_level`; `-` / `*` / `•` / `–` bullets and `1.` lists kept; `a | b | c` rows and whitespace-aligned columns → tables when the first row looks like a header (otherwise a fenced `text` block, so columns stay aligned); rule lines → `---`; short lines ending in `:` → bold lead-ins; consecutive short lines keep their line breaks (two-space hard break); long lines are paragraphs; a lone `1. Title` line → bold sub-heading; then `promote_list_labels`.
+- `to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=True, enrich=None)` — the converter. `enrich` is an optional hook object (`paragraph(line)`, `bullet(text)`, `cell(text)`, `accept_table(rows)`) consulted before the standard treatment of a prose line, a list item, a table cell and a run of `a | b` rows; each hook returns None to leave the text alone. Only the Trading page passes one (`core.event_format.TradingEnricher`); with `enrich=None` the output is exactly what it was before the hook existed (pinned by `tests/test_article.py` and `tests/test_trading_format.py`). Strips `<<..._BEGIN/END>>` marker lines; ALL-CAPS heading lines → `####`; authored `#` headings kept but demoted to at most `min_heading_level`; `-` / `*` / `•` / `–` bullets and `1.` lists kept; `a | b | c` rows and whitespace-aligned columns → tables when the first row looks like a header (otherwise a fenced `text` block, so columns stay aligned); rule lines → `---`; short lines ending in `:` → bold lead-ins; consecutive short lines keep their line breaks (two-space hard break); long lines are paragraphs; a lone `1. Title` line → bold sub-heading; then `promote_list_labels`.
 - `escape_inline(text, *, shorten_links=True)` — escapes `$`, `~`, `<`, backticks and bare `**`–`****` flags; bare URLs become `[domain](<url>)`.
 - `escape_literals(text)` — for text that is **already Markdown** (compressed week notes, macro notes): escapes only `$` and `~`, skipping code spans and fenced blocks.
 - `promote_list_labels(text)` — bolds a short stand-alone line that introduces a list ("Regime", "Scoreboard"); skips fenced blocks.
 - `strip_markers`, `is_caps_heading`, `link_label`, `MARKER_LINE_RE` — helpers, also used by `core/trading.py`.
+- `guard_prose_line(text)` — the line-start guards (link definition, accidental list / heading / code), exported for `core/event_format.py`.
 
 Markdown pitfalls it guards against (each has a test): `$…$` → LaTeX, `~…~` → strikethrough, `<tag>` swallowed, `****` eaten as emphasis, `[TAG]:` at line start read as a link definition (the line vanishes), a paragraph glued onto the list above it, `---` under a line turning it into a heading, indented lines becoming code.
 
@@ -411,7 +438,32 @@ parser is not involved and was not changed).
 - `METADATA_KEYS` / `METADATA_LINE_RE` — the forward-compatible `KEY: value` header lines (`AS_OF`, `TIMEZONE`, `CATCHUP_THROUGH`, `MACRO_NOTE_AS_OF`, `MACRO_NOTE_VERSION`, `WEEK_DATA_END`, `WEEK_SOURCE_VERSION`, `LIVE_WEEK_DATA_END`, `LIVE_WEEK_SOURCE_VERSION`, `RESEARCH_STATUS`). Such a line is never taken for an ALL-CAPS section heading. No published file uses them yet.
 - Every non-blank, non-marker source line ends up in `title`, `header_lines` or exactly one section body (pinned by `tests/test_trading.py`). A second `BEGIN/END` block in the file is kept as an "Additional content in this file" section.
 
+- `ROLE_ANCHORS` — the in-page anchor of each reading role (`pm-flash`, `macro-scenario`, `macro-impulse`, `recent-developments`, `yesterday-today`, `looking-ahead`): fixed, unique, the same for every currency.
+- `heading_parts(title)` / `section_subtitle(section)` — what a source header adds to the role's display title: the part after the dash when the first part says the same as the role title ("MACRO SCENARIO — 3–6 MONTHS" → "3–6 MONTHS"), the whole title when the source names the section differently, "" when there is nothing more. Never reworded.
+- `header_summary(note)` → `HeaderSummary(horizon, caveats)`: the header's `Horizon:` / `Windows:` line and its caveat lines (`Limitations:`, `Research completion:`, `Completion gate:`, `Caveats:`, or a `Status:` line containing provisional / incomplete / partial / gap(s) / unverified / not exhaustive / not certified / not comprehensive), each exactly as written.
+
 File format today (11 files: AUD, BRL, CNH, EUR, GBP, JPY, MXN, NOK, SEK, USD, ZAR): title line, header lines, `PM FLASH` (not in every file), `A. RESEARCH BASELINE & COVERAGE`, `B. MACRO SCENARIO`, `C. MACRO IMPULSE`, `D. RECENT MARKET DYNAMICS`, `E. YESTERDAY / TODAY`, `F. MARKET EXPECTATIONS, POSITIONING & TRADING THESIS`, `G. FORWARD CATALYST MAP`, then unlettered appendices. No file has a "Compressed Week Note" section yet.
+
+### core/event_format.py — Trading sections: events, labels, importance
+
+Pure module, no Streamlit, no HTML. It gives a Trading section a reading
+structure by adding Markdown around text the file already contains.
+**Preservation guarantee:** no word, number or importance flag is added,
+dropped, changed or moved; `account(source, markdown)` checks exactly that
+and is run on every real Trading file in the local cache by the tests.
+**Fallback:** every hook returns None when it does not recognise a structure
+with confidence, and the standard renderer then shows the line as it always
+did.
+
+- `trading_markdown(text, role)` = `to_markdown(text, enrich=enricher_for(role))`. `enricher_for(role)` reads `TRADING_FORMAT` (`core/config.py`): `flash` labels in bold only; `scenario` labels and label headings, no events; `impulse` / `recent` / `today` / `ahead` events, labels and headings; `other` events and labels; `baseline` / `appendix` / `compressed` not listed → None → the standard renderer.
+- Dates — `parse_leading_date(text)` → `(date as written, rest)` or None. Forms: `10 Nov`, `2–5 Nov`, `29 Nov–5 Dec`, `October 8`, ISO, each optionally with a written year and a leading weekday. Months are capitalised English names, abbreviated or full; the day must be followed by a word boundary ("9 Decline" is not a date).
+- Events — `parse_event(line)` → `Event(date, title, body, flags)` or None. The title is the text between the date and a structural colon when `_valid_title` accepts it (≤ `TITLE_MAX` 90 chars, ≤ `TITLE_MAX_WORDS` 14, opens with a capital or a figure, no sentence break, no link, no markup). A date followed by a bare figure is a quote row, not an event. `event_markdown(event)` → `` `date` **title** :orange[★★★]`` + hard break + commentary; an event with no title and no flag stays on one line. Inside the commentary, a date that opens a later sentence becomes a chip only when it is not earlier than the previous one (`_not_earlier`), so a reference to a prior release is not presented as a new event.
+- Importance — `stars(flag)`; flags are standalone runs of 1–4 asterisks (`_FLAG_TOKEN_RE`) before or after the date, in a `date | **** | event | commentary` row (`_pipe_event`), at the start of a list item, or alone in a table cell (`_FLAG_CELL_RE`, incl. `** / ***` and a bracketed note). Never inferred; five or more asterisks, asterisks inside a word and Markdown bold are not flags.
+- Labels — `split_label(line)` (paragraph-opening `Label: body`, ≤ `LABEL_MAX` 60 chars / 7 words; a full-line label up to 90 chars / 12 words), `is_analytical_label(label, vocabulary=None)` against `TRADING_ANALYTICAL_LABELS` (case-insensitive, exact or leading-phrase match). Known label + body ≥ `TRADING_LABEL_HEADING_MIN_BODY` → `##### Label` + paragraph; otherwise `**Label:** body`. `qualified_caps_heading(line)` → `####` for "CAPS HEADING (lower-case note)". `_label_row` renders headerless `Label | evidence` rows as `**Label** — evidence`.
+- `TradingEnricher` — the hook object: `paragraph`, `bullet`, `cell`, `accept_table` (declines a run of `a | b` rows whose first row is a sentence, i.e. has no header row).
+- Accounting — `word_tokens`, `number_tokens`, `account(source, markdown)` → list of problems (word sequence, number sequence, multiset of flag lengths ≥ 2).
+
+Known limits: a title exists only where the file writes `date Title: text`; a date written in another language or without a capitalised month is not recognised; when a paragraph holds several events only sentence-opening dates are set apart; the colon or dash that separates a date from its title or text is replaced by the layout.
 
 ### core/freshness.py — research freshness and continuity
 
@@ -592,8 +644,8 @@ Importance, country, theme, date, release-type extraction. Pure module.
 ## tests/ — regression suites
 
 Each suite is a standalone script printing `N ok, M fail` and exiting non-zero
-on failure. Run them all with `py run_tests.py` (32 suites, 1583 assertions,
-currently 0 failures). Individual suites still run directly, but the thirteen that
+on failure. Run them all with `py run_tests.py` (34 suites, 1791 assertions,
+currently 0 failures). Individual suites still run directly, but the twenty that
 import `streamlit_app` need the stub on `PYTHONPATH` — use the runner, or
 `-k <name>` to narrow it.
 
@@ -605,7 +657,9 @@ with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 - **test_deploy_guard.py** (24 checks) — the deployment guard: untouched modules under the stub, the guard sitting above the first project import, the reload decision, the stamp following edits and new files, which modules count as the project's, and end to end with the stub's version marker hidden (modules left by an older version are dropped and re-imported from disk; an unchanged run and a cold start drop nothing; a later deployment drops them again).
 - **test_freshness.py** (198 checks) — `core.freshness` on synthetic fixtures: the core / optional configuration and the Macro Note mappings; Paris time across both DST switches and midnight; prose dates and ranges with and without a year; business days (same day, previous day, Friday → Saturday / Sunday / Monday) and every class boundary; as-of vs catch-up; Macro Note ages; retrieval states and mixed summaries; Trading metadata in both baseline layouts, a brief that reports a source missing, and the future `KEY: value` block; every Macro Note date spelling; latest-version selection (Markdown vs plain, parseable-window trap, file not newest-first, ties, undated notes); latest WEEK window (not first, not last, 31 days, not a Friday, unreadable, another currency's block); fifteen incorporation cases; and the loader (blob id, byte-faithful cache, legacy line-ending repair, refresh inside the TTL, GitHub unreachable).
 - **test_research_status.py** (163 checks) — the panel. Model: a complete scope; nine LIVE WEEK states leaving rows, attention, completeness and incorporation unchanged; newer WEEK, grown archive file, source published after the brief, coverage past the catch-up date, metadata keys; missing / empty / unreachable / not-configured files, unknown, future and invalid dates, stale and mixed retrieval, another currency's block. Page (through the stub): placement after the header and before PM Flash, open panel and collapsed details, exact rows, no LIVE row, no metric cards, no HTML; exactly the three core files requested, LIVE only when its box is ticked; currency switching with no contamination; missing Trading / Macro Note / WEEK; PM scope; Raw text mode; escaping of text quoted from a file; the Macro Notes tab naming the same latest note; and Refresh re-downloading all three core files through the real loader.
-- **test_trading_page.py** (71 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval time read from the Research status panel (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
+- **test_event_format.py** (125 checks) — `core.event_format` on synthetic fixtures: every date form and its false positives; date + title + commentary, dash and time titles, sessions, no invented title, lower-case and over-long clauses not promoted; several events in one paragraph, an earlier date as a reference, quote rows, table rows and Markdown bold left alone; bullets and tables; escaping; flags before / after the date, in piped rows, ranges, notes, list items and table cells, and what is not a flag; label splitting, the vocabulary (Labour / Labor, multi-word, custom list), heading vs bold threshold, unknown and source labels, mid-paragraph words, full-line labels, qualified caps headings, headerless label rows; the per-role policy; the accounting helpers catching a dropped word, a changed number, reordered events and a lost or invented flag; a synthetic brief accounted for under every role; and, when `data/cache` holds them, **every real Trading file, section by section** (skipped with a message otherwise).
+- **test_trading_format.py** (73 checks) — the Trading reading layout through the stub: anchors and section links (order, uniqueness, placement, no widget / script), links for a brief with missing sections, an unrecognised section, an unstructured file, a missing file and currency switching; the compact header (research date and horizon as written, visible caveat lines, FX indication and disclaimers moved to the metadata section); sub-titles, no duplicated title, sub-headings when two sections share a title, the cutoff notes; events, importance, labels, tables, `$`, links and PM Flash inside the sections; section-by-section accounting of the page; the metadata expander (every header line in order, reference sections, source file); Raw source and the Raw text switch; and scope — only `_render_trading_body` calls the Trading renderer, `to_markdown` and `render_research_text` are unchanged, every Trading CSS rule is scoped to a `st-key-trading-*` container.
+- **test_trading_page.py** (73 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, what each original header adds to its title (and the header itself in the raw source), PM Flash box, reference sections inside the collapsed metadata expander, research date vs retrieval time read from the Research status panel (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
 - **test_research_rendering.py** (53 checks) — `escape_literals`, `promote_list_labels`, lone numbered titles; the theme files (light base, palette, `data-testid` selectors only, phone breakpoint); `unsafe_allow_html` appearing only twice, both in `core/theme.py`; `to_markdown` escaping HTML; `render_research_text` in article and raw mode; the sidebar switch; and that the only direct `st.code` calls left in the app are the deliberate verbatim views.
 - **test_catalogue.py** (115 lines) — synthetic Australia file; verifies `normalize_release_name` groups CPI/Labour Force correctly and the catalogue picks the latest occurrence per group.
 - **test_catalogue_sources.py** (227 lines, 109 checks) — `sources_for_country` priority order; `country_source_status` classification; commentary-fragment rejection (`_looks_like_commentary_fragment`); end-to-end synthetic block parsing; frozen-wins-over-live dedup.
