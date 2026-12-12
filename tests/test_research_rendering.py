@@ -97,6 +97,9 @@ expect("stylesheet has a phone breakpoint", "@media (max-width: 640px)" in css)
 # Streamlit Cloud's newer release; a tag-specific selector silently misses one.
 expect("tabs are styled by role, not by tag",
        '[role="tab"]' in css and not re.search(r'\b(?:button|div)\[role="tab', css))
+expect("captions use the secondary colour at full opacity (no double dimming)",
+       re.search(r'\[data-testid="stCaptionContainer"\]\s*\{[^}]*color:\s*var\(--mtd-muted\);[^}]*opacity:\s*1;', css)
+       is not None)
 expect("long text wraps and tables scroll in their own box",
        "overflow-wrap: anywhere" in css and "overflow-x: auto" in css)
 expect("stylesheet cannot close its own <style> tag", "</style" not in css.lower())

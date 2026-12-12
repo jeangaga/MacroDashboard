@@ -128,6 +128,10 @@ catalogue's text export is always monospace, since it exists to be copied.
 - Phones: the sidebar starts collapsed, the header picker and the tabs stay
   on screen, tables scroll inside their own box, and nothing makes the page
   scroll sideways. Checked at 1440, 1024, 390 and 360 px.
+- Streamlit Cloud runs a newer Streamlit than `requirements.txt`'s minimum,
+  and its markup differs in places (tabs are `div[role=tab]` there, `button`
+  before; captions carry an extra opacity). After a styling change, look at
+  the deployed app as well as the local one.
 
 ## Scopes
 
@@ -269,7 +273,7 @@ py run_tests.py
 ```
 
 Runs all 29 suites in `tests/` offline and prints one summary
-(currently **1191 assertions, 0 failures**). Exits non-zero if anything
+(currently **1193 assertions, 0 failures**). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |

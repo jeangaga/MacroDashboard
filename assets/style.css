@@ -109,8 +109,12 @@
   margin: 1rem 0;
   border-color: var(--mtd-border);
 }
+/* Secondary text is exactly --mtd-muted. Newer Streamlit releases dim captions
+   with opacity as well; stacked on the colour that falls below a readable
+   contrast, so the opacity is reset and the colour alone does the dimming. */
 [data-testid="stCaptionContainer"] {
   color: var(--mtd-muted);
+  opacity: 1;
 }
 [data-testid="stCaptionContainer"] p {
   line-height: 1.5;

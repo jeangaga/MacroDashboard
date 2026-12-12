@@ -366,7 +366,11 @@ Colours and base font: `.streamlit/config.toml` (`base = "light"`, primary
 spacing, heading hierarchy, a 92ch reading measure, URL wrapping, table
 scrolling and two breakpoints (≤1200px: narrower page margins; ≤640px: phone).
 It selects on `data-testid` attributes and ARIA roles only — never Streamlit's
-generated class names.
+generated class names, and never on a tag where a role exists: tabs are
+`button[role=tab]` in Streamlit ≤ 1.4x and `div[data-testid=stTab][role=tab]`
+on Streamlit Cloud's newer release, which also dims captions with an extra
+`opacity` (reset in the stylesheet). Check the deployed app after a styling
+change, not only the local one.
 
 ### core/search.py — filter/sort/command-parse
 
@@ -453,7 +457,7 @@ Importance, country, theme, date, release-type extraction. Pure module.
 ## tests/ — regression suites
 
 Each suite is a standalone script printing `N ok, M fail` and exiting non-zero
-on failure. Run them all with `py run_tests.py` (29 suites, 1191 assertions,
+on failure. Run them all with `py run_tests.py` (29 suites, 1193 assertions,
 currently 0 failures). Individual suites still run directly, but the eleven that
 import `streamlit_app` need the stub on `PYTHONPATH` — use the runner, or
 `-k <name>` to narrow it.
@@ -464,7 +468,7 @@ with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 - **test_article.py** (57 checks) — `core.article`: marker stripping, ALL-CAPS heading detection and its false positives, escaping of `$` `~` `<` backticks and bare importance flags, URL → link with the domain as label, bullets and numbered lists, hard line breaks vs paragraphs, pipe / aligned tables (header-like first row required), and "no word of the input is lost".
 - **test_trading.py** (61 checks) — `core.trading` on synthetic fixtures shaped like the live files: the full A–G spine with PM FLASH and appendices, an early template with other section names, a spine written with `##` headings and its own compressed section, prose-only / truncated / empty / marker-only / out-of-order / two-block files, `classify_title` on every title seen in the archive, the five "as of" header variants, and a no-line-lost check.
 - **test_trading_page.py** (67 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval stamp (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
-- **test_research_rendering.py** (51 checks) — `escape_literals`, `promote_list_labels`, lone numbered titles; the theme files (light base, palette, `data-testid` selectors only, phone breakpoint); `unsafe_allow_html` appearing only twice, both in `core/theme.py`; `to_markdown` escaping HTML; `render_research_text` in article and raw mode; the sidebar switch; and that the only direct `st.code` calls left in the app are the deliberate verbatim views.
+- **test_research_rendering.py** (53 checks) — `escape_literals`, `promote_list_labels`, lone numbered titles; the theme files (light base, palette, `data-testid` selectors only, phone breakpoint); `unsafe_allow_html` appearing only twice, both in `core/theme.py`; `to_markdown` escaping HTML; `render_research_text` in article and raw mode; the sidebar switch; and that the only direct `st.code` calls left in the app are the deliberate verbatim views.
 - **test_catalogue.py** (115 lines) — synthetic Australia file; verifies `normalize_release_name` groups CPI/Labour Force correctly and the catalogue picks the latest occurrence per group.
 - **test_catalogue_sources.py** (227 lines, 109 checks) — `sources_for_country` priority order; `country_source_status` classification; commentary-fragment rejection (`_looks_like_commentary_fragment`); end-to-end synthetic block parsing; frozen-wins-over-live dedup.
 - **test_country.py** (83 lines, 19 checks) — country-aliasing word boundaries (US doesn't match BUSINESS, BONUS); `detect_countries`; NFP rule specificity (UK HMRC Payrolls ≠ NFP, real "Non-Farm Payrolls" still matches).
