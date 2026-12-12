@@ -443,8 +443,8 @@ view switch away, and has its own Week Recap tab.
 py run_tests.py
 ```
 
-Runs all 31 suites in `tests/` offline and prints one summary
-(currently **1559 assertions, 0 failures**). Exits non-zero if anything
+Runs all 32 suites in `tests/` offline and prints one summary
+(currently **1583 assertions, 0 failures**). Exits non-zero if anything
 fails, and prints the tail of each failing suite's output.
 
 | Flag | Effect |
@@ -459,7 +459,7 @@ goes live. See *Development and synchronization workflow* below.
 
 ### Why there's a streamlit stub
 
-Twelve suites import `streamlit_app`, which needs `st.cache_data`,
+Thirteen suites import `streamlit_app`, which needs `st.cache_data`,
 `st.rerun` and row-selection `st.dataframe`. Any streamlit older than
 ~1.30 can't import it at all, so those suites were unrunnable on an old
 local interpreter.

@@ -2,11 +2,98 @@
 from __future__ import annotations
 
 import datetime as _dt
+import os
 import re
+import sys
 import time
 
 import pandas as pd
 import streamlit as st
+
+# --- Deployment guard ---------------------------------------------------------
+# Streamlit Cloud deploys a push by updating the files under a server process
+# that keeps running, and re-executes this script. Project modules imported by
+# the previous version can stay in sys.modules, so the new script would import
+# a new module against the old `core.config` and fail with an ImportError on a
+# name added in the same push (this took the app down on 12 Dec 2026). When
+# the project's source files differ from the ones this process last ran with,
+# its own modules are dropped here and re-imported from disk by the imports
+# below. A cold start has nothing loaded, so nothing is dropped; an unchanged
+# run costs a few file stats. This block must stay above the project imports.
+_PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_PACKAGES = ("core", "utils")
+_CODE_STAMP_ATTR = "_macro_desk_code_stamp"
+
+
+def _project_code_stamp(root=None):
+    """((relative path, mtime_ns, size), ...) of the project's modules on disk."""
+    root = root or _PROJECT_ROOT
+    stamp = []
+    for package in _PROJECT_PACKAGES:
+        folder = os.path.join(root, package)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            try:
+                info = os.stat(os.path.join(folder, name))
+            except OSError:
+                continue
+            stamp.append((package + "/" + name, info.st_mtime_ns, info.st_size))
+    return tuple(stamp)
+
+
+def _project_module_names(modules=None, root=None):
+    """Names in `sys.modules` that are this project's own modules: in one of
+    its packages and loaded from a file under the project folder."""
+    modules = sys.modules if modules is None else modules
+    root = os.path.normcase(os.path.abspath(root or _PROJECT_ROOT)) + os.sep
+    names = []
+    for name, module in list(modules.items()):
+        if not any(name == p or name.startswith(p + ".") for p in _PROJECT_PACKAGES):
+            continue
+        origin = getattr(module, "__file__", None)
+        if origin and os.path.normcase(os.path.abspath(origin)).startswith(root):
+            names.append(name)
+    return sorted(names)
+
+
+def _should_reload_project(previous, current, loaded):
+    """`previous`: the stamp this process last ran with (None the first time
+    this code runs in it); `current`: the stamp on disk; `loaded`: whether
+    any project module is already imported."""
+    if previous == current:
+        return False
+    if previous is None:
+        # First run of this code in the process. Anything already loaded was
+        # imported by an earlier version of the app.
+        return bool(loaded)
+    return True
+
+
+def _drop_stale_project_modules():
+    """Drop the project's modules from sys.modules when the code on disk has
+    changed since this process last ran the app. Returns the names dropped."""
+    current = _project_code_stamp()
+    previous = getattr(sys, _CODE_STAMP_ATTR, None)
+    dropped = []
+    # The offline test stub imports and patches project modules in place
+    # before importing this script, and there is no deployment to guard.
+    under_test = getattr(st, "__version__", "").endswith("test-stub")
+    if not under_test:
+        loaded = _project_module_names()
+        if _should_reload_project(previous, current, loaded):
+            dropped = loaded
+            for name in dropped:
+                sys.modules.pop(name, None)
+    setattr(sys, _CODE_STAMP_ATTR, current)
+    return dropped
+
+
+_drop_stale_project_modules()
 
 from core.config import (
     ALL_NOTE_FILES,

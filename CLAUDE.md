@@ -123,6 +123,12 @@ explicitly:
   `.streamlit/config.toml` and `assets/style.css`; select on `data-testid`
   attributes and ARIA roles, or on the `st-key-<key>` class of a keyed
   container - never on Streamlit's generated class names.
+- **Deployment guard.** The block at the top of `streamlit_app.py`
+  (`_drop_stale_project_modules`) must stay above every project import.
+  Streamlit Cloud keeps the server process across a push; without the guard a
+  new module can be imported against an old one still in memory, which took
+  the deployed app down on 12 Dec 2026. After every push, open the deployed
+  app and confirm it renders - passing tests do not cover this.
 - Tests use synthetic fixtures. Do not copy real research text into this
   public repository.
 

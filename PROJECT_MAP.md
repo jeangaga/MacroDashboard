@@ -123,6 +123,30 @@ Known quirk, unchanged: the sidebar's **Time window** value is returned in
 - `_command_summary(cmd, sidebar_state)` — single-line filter recap, e.g. `scopes=USD  |  importance>=***  |  query='CPI'`.
 - `render_command_results(command_state, sidebar_state)` — when a command is active, runs the filter across `ALL_NOTE_FILES` and renders cards.
 
+### Deployment guard (top of the file, above the project imports)
+
+Streamlit Cloud deploys a push by updating the files under a server process
+that keeps running, then re-executes this script. Modules the previous
+version imported can stay in `sys.modules`: on 12 Dec 2026 the new
+`core/freshness.py` was imported against the old `core.config`, and the
+deployed app showed an `ImportError` on names added in the same push.
+
+- `_project_code_stamp(root=None)` — `(path, mtime_ns, size)` of every `.py`
+  file in `core/` and `utils/`.
+- `_project_module_names(modules=None, root=None)` — entries of
+  `sys.modules` that belong to those packages **and** were loaded from the
+  project folder.
+- `_should_reload_project(previous, current, loaded)` — the decision.
+- `_drop_stale_project_modules()` — when the stamp differs from the one this
+  process last ran with (kept on `sys`), drops the project's modules so the
+  imports below read them from disk again. Nothing is dropped on a cold
+  start or an unchanged run, and never under the offline test stub. Third
+  party modules are never touched.
+
+**Keep this block above every `from core…` / `from utils…` import.** A new
+module-level name added to an existing module and imported in the same push
+is exactly the case it exists for.
+
 ### Trading tab (added Dec 2026)
 
 - `tab_trading(state)` — **first tab, the landing page.** Loads
@@ -568,8 +592,8 @@ Importance, country, theme, date, release-type extraction. Pure module.
 ## tests/ — regression suites
 
 Each suite is a standalone script printing `N ok, M fail` and exiting non-zero
-on failure. Run them all with `py run_tests.py` (31 suites, 1559 assertions,
-currently 0 failures). Individual suites still run directly, but the twelve that
+on failure. Run them all with `py run_tests.py` (32 suites, 1583 assertions,
+currently 0 failures). Individual suites still run directly, but the thirteen that
 import `streamlit_app` need the stub on `PYTHONPATH` — use the runner, or
 `-k <name>` to narrow it.
 
@@ -578,6 +602,7 @@ with bare asserts, so the runner shows it as `PASS (asserts, no count)`.
 
 - **test_article.py** (57 checks) — `core.article`: marker stripping, ALL-CAPS heading detection and its false positives, escaping of `$` `~` `<` backticks and bare importance flags, URL → link with the domain as label, bullets and numbered lists, hard line breaks vs paragraphs, pipe / aligned tables (header-like first row required), and "no word of the input is lost".
 - **test_trading.py** (61 checks) — `core.trading` on synthetic fixtures shaped like the live files: the full A–G spine with PM FLASH and appendices, an early template with other section names, a spine written with `##` headings and its own compressed section, prose-only / truncated / empty / marker-only / out-of-order / two-block files, `classify_title` on every title seen in the archive, the five "as of" header variants, and a no-line-lost check.
+- **test_deploy_guard.py** (24 checks) — the deployment guard: untouched modules under the stub, the guard sitting above the first project import, the reload decision, the stamp following edits and new files, which modules count as the project's, and end to end with the stub's version marker hidden (modules left by an older version are dropped and re-imported from disk; an unchanged run and a cold start drop nothing; a later deployment drops them again).
 - **test_freshness.py** (198 checks) — `core.freshness` on synthetic fixtures: the core / optional configuration and the Macro Note mappings; Paris time across both DST switches and midnight; prose dates and ranges with and without a year; business days (same day, previous day, Friday → Saturday / Sunday / Monday) and every class boundary; as-of vs catch-up; Macro Note ages; retrieval states and mixed summaries; Trading metadata in both baseline layouts, a brief that reports a source missing, and the future `KEY: value` block; every Macro Note date spelling; latest-version selection (Markdown vs plain, parseable-window trap, file not newest-first, ties, undated notes); latest WEEK window (not first, not last, 31 days, not a Friday, unreadable, another currency's block); fifteen incorporation cases; and the loader (blob id, byte-faithful cache, legacy line-ending repair, refresh inside the TTL, GitHub unreachable).
 - **test_research_status.py** (163 checks) — the panel. Model: a complete scope; nine LIVE WEEK states leaving rows, attention, completeness and incorporation unchanged; newer WEEK, grown archive file, source published after the brief, coverage past the catch-up date, metadata keys; missing / empty / unreachable / not-configured files, unknown, future and invalid dates, stale and mixed retrieval, another currency's block. Page (through the stub): placement after the header and before PM Flash, open panel and collapsed details, exact rows, no LIVE row, no metric cards, no HTML; exactly the three core files requested, LIVE only when its box is ticked; currency switching with no contamination; missing Trading / Macro Note / WEEK; PM scope; Raw text mode; escaping of text quoted from a file; the Macro Notes tab naming the same latest note; and Refresh re-downloading all three core files through the real loader.
 - **test_trading_page.py** (71 checks) — `tab_trading` through the stub with `_load_file` monkeypatched: section order and numbering, original headers, PM Flash box, collapsed reference sections, research date vs retrieval time read from the Research status panel (and cache / stale / unknown-time variants), Raw source, the Raw text switch, independence from importance / view / time window, the compressed-note fallback and its label, missing file (message, no other currency, no warning), GitHub-unreachable with and without a saved copy, PM scope, a differently structured file, an unstructured file, currency switching and the header picker, tab order, and `invalidate_cache` (refresh reaches GitHub inside the TTL; a failed refresh keeps the last good copy).
