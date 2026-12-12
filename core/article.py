@@ -300,8 +300,16 @@ def _guard(body):
     return _NUMERIC_LEAD_RE.sub(r"\1\\\2\3", body)
 
 
-def _emit_table(rows, shorten_links):
+# Public name for callers outside this module (core.event_format).
+guard_prose_line = _guard
+
+
+def _emit_table(rows, shorten_links, enrich=None):
     def cell(c):
+        if enrich is not None:
+            marked = enrich.cell(c)
+            if marked is not None:
+                return marked
         return escape_inline(c, shorten_links=shorten_links).replace("|", "\\|") or " "
 
     out = ["| " + " | ".join(cell(c) for c in rows[0]) + " |",
@@ -311,7 +319,8 @@ def _emit_table(rows, shorten_links):
     return out
 
 
-def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=True):
+def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=True,
+                enrich=None):
     """Convert research text to Markdown that renders as it was written.
 
     * ALL-CAPS heading lines become `####` headings (`heading_level`).
@@ -324,6 +333,12 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
     * Consecutive short lines keep their line breaks; long lines are paragraphs.
     * URLs become links; `$`, `~`, `<`, backticks and importance flags are
       escaped so they print literally.
+
+    `enrich` is an optional object with `paragraph(line)`, `bullet(text)`,
+    `cell(text)` and `accept_table(rows)` hooks (see `core.event_format.TradingEnricher`). It is given
+    each prose line, list item and table cell before the standard treatment
+    and returns None to leave it alone. Without it - the default, and what
+    every page except Trading uses - the output is exactly what it always was.
     """
     cleaned = strip_markers(text or "").expandtabs(4)
     if not cleaned.strip():
@@ -331,6 +346,7 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
     lines = cleaned.split("\n")
     out = []
     prev = "blank"   # blank | text | para | list | table | heading | rule | code
+    rows_declined_until = 0   # end of a run of `a | b` rows the hook declined as a table
 
     def gap():
         if out and out[-1] != "":
@@ -389,17 +405,22 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
                     out.append(lines[i].strip())
                 else:
                     cells = _split_cells(lines[i])
+                    marked = [enrich.cell(c) if enrich is not None else None for c in cells]
                     out.append("| " + " | ".join(
-                        escape_inline(c, shorten_links=shorten_links) or " " for c in cells) + " |")
+                        (mk if mk is not None else escape_inline(c, shorten_links=shorten_links)) or " "
+                        for c, mk in zip(cells, marked)) + " |")
                 i += 1
             out.append("")
             prev = "table"
             continue
 
-        rows, j = _pipe_table(lines, i)
+        rows, j = (None, i) if i < rows_declined_until else _pipe_table(lines, i)
+        if rows is not None and enrich is not None and not enrich.accept_table(rows):
+            rows = None                 # the hook renders these rows itself,
+            rows_declined_until = j     # every one of them, not just the first
         if rows is not None:
             gap()
-            out.extend(_emit_table(rows, shorten_links))
+            out.extend(_emit_table(rows, shorten_links, enrich))
             out.append("")
             prev = "table"
             i = j
@@ -409,7 +430,7 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
         if rows is not None:
             gap()
             if is_table:
-                out.extend(_emit_table(rows, shorten_links))
+                out.extend(_emit_table(rows, shorten_links, enrich))
             else:
                 # Columns without a header row: keep them preformatted so the
                 # alignment the author typed is what the reader sees.
@@ -426,7 +447,10 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
             if prev != "list":
                 gap()
             indent = " " * min(len(m.group(1)), 6)
-            out.append(indent + "- " + _guard(escape_inline(m.group(3), shorten_links=shorten_links)))
+            item = enrich.bullet(m.group(3)) if enrich is not None else None
+            if item is None:
+                item = _guard(escape_inline(m.group(3), shorten_links=shorten_links))
+            out.append(indent + "- " + item)
             prev = "list"
             i += 1
             continue
@@ -460,7 +484,21 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
             i += 1
             continue
 
-        body = _guard(escape_inline(stripped, shorten_links=shorten_links))
+        enriched = enrich.paragraph(stripped) if enrich is not None else None
+        if enriched is not None and enriched[0] == "block":
+            # A paragraph of its own: a dated event, or a label sub-heading
+            # followed by its text.
+            gap()
+            out.extend(enriched[1])
+            out.append("")
+            prev = "para"
+            i += 1
+            continue
+
+        if enriched is not None:
+            body = enriched[1]
+        else:
+            body = _guard(escape_inline(stripped, shorten_links=shorten_links))
 
         if len(stripped) > _PARAGRAPH_LEN:
             gap()
@@ -469,7 +507,7 @@ def to_markdown(text, *, heading_level=4, min_heading_level=3, shorten_links=Tru
             i += 1
             continue
 
-        if (stripped.endswith(":") and len(stripped) <= _LABEL_LEN
+        if (enriched is None and stripped.endswith(":") and len(stripped) <= _LABEL_LEN
                 and "*" not in stripped and "http" not in stripped.lower()):
             body = "**" + body + "**"
 

@@ -385,3 +385,63 @@ def default_catalogue_country(scope):
             return c
     return None
 
+
+# --- Trading page: presentation of the research text --------------------------
+# What the Trading page marks up in each reading section (core/event_format.py).
+# It only sets apart structure the file already writes; nothing here adds,
+# rates, reorders or interprets content.
+#   events          set a paragraph-opening date apart; split out an explicit
+#                   title ("10 Nov Alpha survey: ..."); show the file's own
+#                   importance flags as stars
+#   labels          mark a paragraph-opening label ("Growth: ...")
+#   label_headings  let the analytical labels below become sub-headings
+# Roles that are not listed (research baseline, appendices, compressed week
+# note) are rendered by the standard article renderer alone.
+TRADING_FORMAT = {
+    "flash":    {"events": False, "labels": True, "label_headings": False},
+    # Structural scenario prose: dates there are references, not a tape.
+    "scenario": {"events": False, "labels": True, "label_headings": True},
+    "impulse":  {"events": True,  "labels": True, "label_headings": True},
+    "recent":   {"events": True,  "labels": True, "label_headings": True},
+    "today":    {"events": True,  "labels": True, "label_headings": True},
+    "ahead":    {"events": True,  "labels": True, "label_headings": True},
+    "other":    {"events": True,  "labels": True, "label_headings": False},
+}
+
+# A label becomes a sub-heading only above a paragraph of at least this many
+# characters; above a one-line remark it is set in bold on the same line, so
+# a list of short remarks stays compact.
+TRADING_LABEL_HEADING_MIN_BODY = 140
+
+# Analytical categories that may become sub-headings when a paragraph opens
+# with them ("Growth: ..."). From the labels actually used in the published
+# Trading files (Dec 2026 audit: 140 distinct labels across 11 files) plus
+# the standard macro vocabulary. Matching ignores case, a bracketed or
+# comma-separated qualifier, anything after a slash and up to two further
+# words - see core.event_format.is_analytical_label. Any other label is still
+# set in bold; it is just not promoted to a sub-heading.
+TRADING_ANALYTICAL_LABELS = [
+    # macro blocks
+    "Growth", "Activity", "Labour", "Labor", "Inflation", "Monetary policy",
+    "Policy", "Fiscal policy", "Fiscal", "External balance", "External",
+    "External accounts", "Financial conditions", "Investment", "Consumption",
+    "Housing", "Credit", "Domestic macro", "Domestic", "Political", "Regime",
+    # scenario
+    "Structural scenario", "Inherited scenario", "Structural assessment",
+    "Base case", "Base", "Alternative scenario", "Alternatives",
+    "Scenario distribution", "Scenario breakers", "Main risk", "Key risk",
+    "Invalidation", "Structural tension", "Red Team", "Signal tensions",
+    "Central-bank reaction function",
+    # impulse
+    "State transition", "Scoreboard", "Compressed archive tape",
+    "Professional interpretation", "Professional commentary",
+    "Archive professional interpretations", "Central bank", "CB", "Fed",
+    # markets
+    "Market", "Rates", "Local rates", "FX", "Cross assets", "Ranked drivers",
+    "Ranked catalysts", "Market snapshot", "Intraday sequence",
+    # looking ahead
+    "Market expectations", "Market-implied", "Expectations",
+    "Economist forecasts", "FX consensus", "Positioning", "Valuation", "Carry",
+    "Strategic FX", "Strategic", "Tactical", "Immediate", "Trading thesis",
+    "Trading debate", "Key debate", "Catalysts", "Conditional matrix",
+]

@@ -67,6 +67,18 @@ ROLE_TITLES = {
     ROLE_COMPRESSED: "Compressed Week Note",
 }
 
+# In-page anchors of the reading sections (the Trading page's section links).
+# Fixed names, independent of the currency and of the section numbering, so a
+# link always lands on the section of the brief that is on screen.
+ROLE_ANCHORS = {
+    ROLE_FLASH: "pm-flash",
+    ROLE_SCENARIO: "macro-scenario",
+    ROLE_IMPULSE: "macro-impulse",
+    ROLE_RECENT: "recent-developments",
+    ROLE_TODAY: "yesterday-today",
+    ROLE_AHEAD: "looking-ahead",
+}
+
 # Title keywords -> role. First match wins, so the order matters: "MARKET
 # EXPECTATIONS, POSITIONING & TRADING THESIS" must reach "ahead" before the
 # generic "MARKET" of "RECENT MARKET DYNAMICS" is considered.
@@ -145,6 +157,76 @@ class TradingNote:
 
     def by_role(self, role):
         return [s for s in self.sections if s.role == role]
+
+
+@dataclass
+class HeaderSummary:
+    """What stays visible above the brief; the full header is always kept."""
+    horizon: str = ""                                  # the horizon line, as written
+    caveats: List[str] = field(default_factory=list)   # reliability lines, as written
+
+
+_TITLE_DASH_RE = re.compile(r"\s+[\u2013\u2014-]{1,2}\s+")
+_HORIZON_LINE_RE = re.compile(
+    r"^\s*(?:(?:structural|research|investment)\s+)?(?:horizons?|windows?)\s*:", re.I)
+_CAVEAT_LINE_RE = re.compile(
+    r"^\s*(?:limitations?|caveats?|research\s+completion|completion\s+gate)\s*:", re.I)
+_CAVEAT_WORD_RE = re.compile(
+    r"\b(?:provisional|incomplete|partial|gaps?|unverified|not\s+exhaustive|"
+    r"not\s+certified|not\s+comprehensive)\b", re.I)
+
+
+def heading_parts(title):
+    """("MACRO SCENARIO", "3-6 MONTHS") for "MACRO SCENARIO -- 3-6 MONTHS".
+
+    Split at the first spaced dash. The second part is "" when the title has
+    none. Both parts are as written.
+    """
+    parts = _TITLE_DASH_RE.split(title or "", maxsplit=1)
+    return parts[0].strip(), (parts[1].strip() if len(parts) > 1 else "")
+
+
+def _title_words(text):
+    return {w.upper() for w in re.findall(r"[^\W\d_]+", text or "", re.UNICODE)}
+
+
+def section_subtitle(section):
+    """What to print under a reading section's display title.
+
+    The page titles a section by its role ("1. Macro Scenario"). Printing the
+    source header under it ("B. MACRO SCENARIO -- 3-6 MONTHS") says the same
+    thing twice, so only what the source header adds is returned: the part
+    after the dash ("3-6 MONTHS") when the first part is the role title in
+    other letters, the whole title when it says something else ("RECENT
+    MARKET DYNAMICS -- 3-5 SESSIONS" under "Recent Developments"), and ""
+    when it adds nothing. Never invented, never reworded.
+    """
+    title = (section.title or "").strip()
+    main, extra = heading_parts(title)
+    if _title_words(main) == _title_words(ROLE_TITLES.get(section.role, "")):
+        return extra
+    return title
+
+
+def header_summary(note):
+    """The header lines that stay visible above the brief.
+
+    The research date is `note.as_of`. Next to it: the horizon line, and the
+    lines in which the file itself states a limit on its reliability or
+    completeness - a "Limitations:" / "Research completion:" line, or a
+    "Status:" line that says provisional, partial, incomplete or gaps. A
+    caveat is never hidden for the sake of a shorter header. Every header
+    line, these included, is also shown verbatim in the metadata section.
+    """
+    out = HeaderSummary()
+    for ln in note.header_lines:
+        if not out.horizon and _HORIZON_LINE_RE.match(ln):
+            out.horizon = ln
+        elif _CAVEAT_LINE_RE.match(ln):
+            out.caveats.append(ln)
+        elif _STATUS_RE.match(ln) and _CAVEAT_WORD_RE.search(ln):
+            out.caveats.append(ln)
+    return out
 
 
 def trading_filename(scope):
