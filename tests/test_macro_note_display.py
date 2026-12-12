@@ -375,9 +375,8 @@ expect("render helper takes only the note text (no parser objects mutated)",
 # ---------------------------------------------------------------------------
 # 6. Real archive smoke, when the cached notes are present locally
 # ---------------------------------------------------------------------------
-# 6a. The reference CAD note. CAD has no macro_note in SCOPE_FILES, so it
-#     cannot be picked in the tab; push its compressed version straight
-#     through the render helper, exactly as the tab would.
+# 6a. The reference CAD note: push its compressed version straight through
+#     the render helper, exactly as the tab would.
 cad_path = _os.path.join(_REPO_ROOT, "data", "cache", "CAD_MACRO_NOTE.txt")
 if not _os.path.exists(cad_path):
     print("  skip - CAD_MACRO_NOTE.txt not cached locally")
@@ -419,7 +418,13 @@ else:
                sum(1 for m in cmd if "**REGIME:**" in m) == 1)
         expect("real CAD: no wrapper markers", not any("<<" in m for m in cmd))
 
-# 6b. The real USD archive through the tab: every version is legacy.
+# 6b. The real USD archive through the tab.
+#
+# The file is stored newest first, so "Latest note only" must show the note at
+# the top of the file. These checks used to pin "As of: 30 Jun 2026" -- an
+# older, plain-text note that the tab wrongly ranked first because the newer
+# note writes its date as `**As of:** ...`. The expectations are now read from
+# the cached file, so they hold whichever note is the newest.
 usd_path = _os.path.join(_REPO_ROOT, "data", "cache", "USD_MACRO_NOTE.txt")
 if not _os.path.exists(usd_path):
     print("  skip - USD_MACRO_NOTE.txt not cached locally")
@@ -428,14 +433,22 @@ else:
     _file = SCOPE_FILES["USD"]["macro_note"]
     u_lat = render("USD", views[0])
     u_arc = render("USD", views[2])
+    _top = extract_macro_note_versions(_text, source_file=_file)[0].raw_text
+    _top_lines = [ln.strip() for ln in _top.split("\n") if ln.strip()]
+    _as_of_line = next((ln for ln in _top_lines[:8] if "As of" in ln), "")
+    _latest_md = "\n".join(u_lat["md"])
     expect("real USD latest: no st.code", u_lat["code"] == [])
-    expect("real USD latest: legacy title line rendered",
+    expect("real USD latest: the note's title line rendered",
            any("Final PM Version" in m for m in u_lat["md"]))
+    expect("real USD latest: it is the newest note, the one at the top of the file",
+           bool(_as_of_line) and _as_of_line.rstrip("\\") in _latest_md,
+           f"top-of-file as-of line={_as_of_line!r}")
     expect("real USD latest: metadata keeps its line breaks",
-           any("As of: 30 Jun 2026  \n" in m for m in u_lat["md"]),
+           (_as_of_line + "  \n") in _latest_md,
            f"md={[m[:70] for m in u_lat['md'][:2]]}")
-    expect("real USD latest: synthetic scope heading kept for a legacy note",
-           any(m.strip() == "### USD - Macro Note" for m in u_lat["md"]))
+    expect("real USD latest: synthetic scope heading only for a note with no H1 of its own",
+           any(m.strip() == "### USD - Macro Note" for m in u_lat["md"])
+           == (not streamlit_app._note_has_h1(_top)))
     expect("real USD: no compressed block invented",
            not any("PM COMPRESSED NOTE" in m for m in u_lat["md"] + u_arc["md"]))
     # The number of versions grows as the research file is updated, so it is

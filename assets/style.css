@@ -240,4 +240,15 @@
   [data-testid="stMarkdownContainer"] pre {
     font-size: 0.76rem;
   }
+  /* Research status panel (Trading tab): its three columns wrap inside the
+     panel, so the status is readable without scrolling the table sideways.
+     Selected through the keyed container's class (st-key-<key>), the hook
+     Streamlit provides for styling one container. Research tables elsewhere
+     keep the rule above: one line per row, scrolling inside their own box. */
+  .st-key-research-status [data-testid="stMarkdownContainer"] th,
+  .st-key-research-status [data-testid="stMarkdownContainer"] td {
+    white-space: normal;
+    padding: 0.35rem 0.45rem;
+    vertical-align: top;
+  }
 }

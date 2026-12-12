@@ -4,7 +4,13 @@ Covers: a complete file, a differently structured file, a currency with no
 file, an unstructured file, the raw-source view, research date vs retrieval
 time, independence from the WEEK-page sidebar filters, currency switching,
 the compressed-note fallback, tab order, and the refresh path in the loader.
+
+The research date, source file and retrieval time used to be three header
+facts; since V2 phase 2 they live in the Research status panel at the top of
+the page (tests/test_research_status.py covers the panel itself). The checks
+here still assert the same things about them, read from the panel.
 """
+import datetime as _dt
 import inspect
 import os as _os
 import sys
@@ -106,8 +112,12 @@ USD_WEEK = (
     "I. COMPRESSED WEEK NOTE\n\n### Regime\nUSD-WEEK-COMPRESSED-TEXT\n<<USD_WEEK_END>>\n"
 )
 
-FETCHED = 1796913720.0   # 2026-12-10 14:42 UTC -- deliberately not the research date
+FETCHED = 1796913720.0   # 2026-12-10 14:42 UTC = 15:42 in Paris -- not the research date
+TODAY = _dt.date(2026, 12, 10)
 FILES = {}               # filename -> LoadResult
+
+# The page asks for "today in Paris"; pin it so ages do not depend on the clock.
+streamlit_app.paris_today = lambda _now: TODAY
 
 
 def _fake_load_file(filename):
@@ -136,6 +146,7 @@ def render(scope, raw_text=False, **state):
     text_of = lambda c: str(c[2][0]) if c[2] else ""   # noqa: E731
     return {
         "calls": calls,
+        "contexts": st.call_contexts(),
         "markdown": [text_of(c) for c in calls if c[1] == "markdown"],
         "captions": [text_of(c) for c in calls if c[1] == "caption"],
         "headers": [text_of(c) for c in calls if c[1] == "header"],
@@ -153,19 +164,37 @@ def section_headings(out):
 
 
 def opened_by(out, text):
-    """Label of the expander / container most recently opened before the call
-    that renders `text` ("" if none). The stub records calls in order but not
-    nesting, so 'inside X' is read as 'X was the last box opened before it'.
+    """The box the call that renders `text` was made inside: an expander's
+    label, "<container>" for a bordered container, "" for the open page, or
+    None if nothing renders it. Read from the stub's record of which
+    `with st.expander(...)` / `with st.container()` block was open.
     """
-    last = ""
-    for _surface, method, body in out["signature"]:
-        if method == "expander":
-            last = body
-        elif method == "container":
-            last = "<container>"
+    for (_surface, method, body), box in zip(out["signature"], out["contexts"]):
         if method in ("markdown", "code") and text in body:
-            return last
+            return box
     return None
+
+
+def status_table(out):
+    """The Research status panel's table, as Markdown."""
+    return next((m for m in out["markdown"] if m.startswith("| Research status |")), "")
+
+
+def status_row(out, label):
+    """One row of the panel -> (date cell, status cell)."""
+    for line in status_table(out).split("\n"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 3 and cells[0] == "**%s**" % label:
+            return cells[1], cells[2]
+    return "", ""
+
+
+def files_table(out):
+    """The per-file table of the collapsed technical section."""
+    return next((m for m in out["markdown"] if m.startswith("| Source | File |")), "")
+
+
+PANEL = ["Research status", "Optional sources & technical details"]
 
 
 # ---------------------------------------------------------------------------
@@ -199,13 +228,14 @@ expect("PM Flash sits in its own bordered box",
        opened_by(out, "USD-FLASH-TEXT") == "<container>"
        and any(c[1] == "container" and c[3].get("border") for c in out["calls"]))
 expect("the reading sections are not inside any expander (open by default)",
-       all(opened_by(out, t) == "<container>" for t in ["USD-SCENARIO-TEXT", "USD-CATALYST-TEXT"]))
+       all(opened_by(out, t) == "" for t in ["USD-SCENARIO-TEXT", "USD-CATALYST-TEXT"]))
 expect("research text is rendered as an article, with '$' escaped",
        any("USD-FLASH-TEXT job-light expansion at \\$4.25." in m for m in out["markdown"]))
 expect("reference sections are kept, collapsed",
        all(e in out["expanders"] for e in ["A. RESEARCH BASELINE & COVERAGE", "OPEN RESEARCH GAPS",
                                            "METHODOLOGY FEEDBACK"])
-       and all(c[3].get("expanded") is False for c in out["calls"] if c[1] == "expander"))
+       and all(c[3].get("expanded") is False for c in out["calls"]
+               if c[1] == "expander" and str(c[2][0]) != "Research status"))
 expect("reference bodies are inside their own expanders",
        opened_by(out, "USD-BASELINE-TEXT") == "A. RESEARCH BASELINE & COVERAGE"
        and opened_by(out, "USD-GAPS-TEXT") == "OPEN RESEARCH GAPS"
@@ -219,24 +249,38 @@ expect("no content of the file is missing from the page",
 # ---------------------------------------------------------------------------
 # 2. Research date vs GitHub retrieval time
 # ---------------------------------------------------------------------------
-fact_labels = [str(c[2][0]) for c in out["calls"] if c[0].startswith("root.col") and c[1] == "caption"]
-fact_values = [str(c[2][0]) for c in out["calls"] if c[0].startswith("root.col") and c[1] == "markdown"]
-expect("three header facts, labelled",
-       fact_labels == ["Research as of", "Source file", "Retrieved from GitHub"], str(fact_labels))
-expect("research date is the note's own date, as written",
-       fact_values[0] == "**9 December 2026, 07:35 Paris desk cutoff**", fact_values[0])
-expect("source filename is shown", fact_values[1] == "**USD_TRADING.txt**", fact_values[1])
-expect("retrieval time is the download time, in UTC, with its origin",
-       fact_values[2] == "**10 Dec 2026, 14:42 UTC (fetched from GitHub)**", fact_values[2])
+trading_date, trading_status = status_row(out, "Trading")
+retrieval_date, retrieval_status = status_row(out, "GitHub retrieval")
+expect("the panel carries a Trading row and a GitHub retrieval row",
+       bool(trading_date) and bool(retrieval_date), status_table(out))
+expect("research date is the note's own date", trading_date == "9 Dec 2026", trading_date)
+expect("research date is also quoted as written, in the technical section",
+       any("Research date as written: Last analytical update: 9 December 2026, 07:35 Paris desk cutoff"
+           in m for m in out["markdown"]))
+expect("source filename is shown", "`USD_TRADING.txt`" in files_table(out), files_table(out))
+expect("retrieval time is the download time, in Paris time",
+       retrieval_date == "10 Dec 2026, 15:42", retrieval_date)
+expect("retrieval says where the copy came from",
+       "GitHub · Successful" in files_table(out) and "GitHub" in retrieval_status,
+       retrieval_status)
 expect("the two dates are not confused",
-       "10 Dec" not in fact_values[0] and "9 December" not in fact_values[2])
+       "10 Dec" not in trading_date and "9 Dec" not in retrieval_date)
+expect("the page says the retrieval time is not a research date",
+       any("says nothing about how" in c and "recent the research is" in c for c in out["captions"]))
 
 put("USD_TRADING.txt", USD, source="cache", fetched_at=FETCHED)
-expect("a cached copy says so", "(from the local cache)" in render("USD")["all_text"])
+cached = render("USD")
+expect("a cached copy says so",
+       "cached" in status_row(cached, "GitHub retrieval")[1] and "Local cache" in files_table(cached),
+       status_row(cached, "GitHub retrieval")[1])
 put("USD_TRADING.txt", USD, source="cache", fetched_at=None)
+del FILES["USD_WEEK.txt"]
+untimed = render("USD")
 expect("a missing retrieval time is reported, not invented",
-       "time not recorded" in render("USD")["all_text"])
+       status_row(untimed, "GitHub retrieval")[0] == "\u2014"
+       and "2026" not in files_table(untimed), status_row(untimed, "GitHub retrieval")[0])
 put("USD_TRADING.txt", USD)
+put("USD_WEEK.txt", USD_WEEK)
 
 # ---------------------------------------------------------------------------
 # 3. Raw source view
@@ -256,9 +300,9 @@ expect("Raw text on: same sections in the same order",
 expect("Raw text on: section bodies are the stored text, verbatim",
        "USD-FLASH-TEXT job-light expansion at $4.25." in raw_view["code"]
        and "USD-SCENARIO-TEXT" in raw_view["code"] and raw_view["code"][-1] == USD)
-expect("Raw text on: header facts unchanged",
-       [c for c in raw_view["captions"] if c in ("Research as of", "Source file", "Retrieved from GitHub")]
-       == ["Research as of", "Source file", "Retrieved from GitHub"])
+expect("Raw text on: the research status panel is unchanged",
+       status_table(raw_view) == status_table(out) and status_table(out) != ""
+       and files_table(raw_view) == files_table(out))
 
 # ---------------------------------------------------------------------------
 # 4. Independence from the WEEK-page sidebar filters
@@ -298,7 +342,12 @@ expect("missing file: a clear availability message naming the scope and file",
 expect("missing file: points to the existing research pages",
        "Week Recap, Weekly Monitor, Macro Synthesis and Macro Notes" in miss["info"][0])
 expect("missing file: no sections, no raw view, nothing fabricated",
-       section_headings(miss) == [] and miss["code"] == [] and miss["expanders"] == [])
+       section_headings(miss) == [] and miss["code"] == [] and miss["expanders"] == PANEL,
+       str(miss["expanders"]))
+expect("missing file: the panel says the Trading file is unavailable, before the message",
+       "File unavailable" in status_row(miss, "Trading")[1]
+       and miss["all_text"].index("| Research status |")
+       < miss["all_text"].index("No Trading Brief has been published"))
 expect("missing file: no other currency's research is shown",
        "USD-" not in miss["all_text"] and "EUR-" not in miss["all_text"])
 expect("missing file: no warning (this is not an error)", miss["warning"] == [])
@@ -314,12 +363,15 @@ stale = render("USD")
 expect("GitHub unreachable with a saved copy: note still shown, with a warning",
        len(stale["warning"]) == 1 and "last copy that was retrieved" in stale["warning"][0]
        and "USD-SCENARIO-TEXT" in stale["all_text"]
-       and "(last good copy, GitHub unreachable)" in stale["all_text"])
+       and "stale cache" in status_row(stale, "GitHub retrieval")[1]
+       and "Stale cache \u00b7 GitHub unavailable" in files_table(stale),
+       status_row(stale, "GitHub retrieval")[1])
 put("USD_TRADING.txt", USD)
 
 pm = render("WEEKPM")
 expect("PM / shared scope: explained, nothing loaded or invented",
-       len(pm["info"]) == 1 and "shared PM file" in pm["info"][0] and section_headings(pm) == [])
+       len(pm["info"]) == 1 and "shared PM file" in pm["info"][0] and section_headings(pm) == []
+       and pm["expanders"] == [] and status_table(pm) == "")
 
 # ---------------------------------------------------------------------------
 # 7. A differently structured file
@@ -334,8 +386,10 @@ expect("different structure: an unrecognised section is shown open under its own
 expect("different structure: the file's own compressed note is used, not the WEEK file's",
        "Compressed Week Note" in alt["expanders"]
        and opened_by(alt, "SEK-OWN-COMPRESSED-TEXT") == "Compressed Week Note")
-expect("different structure: research date shown as written",
-       any(str(c[2][0]) == "**Not yet performed**" for c in alt["calls"] if c[0] == "root.col0"))
+expect("different structure: research date shown as written, and no date read from it",
+       any("Research date as written: Last analytical update: Not yet performed" in m
+           for m in alt["markdown"])
+       and status_row(alt, "Trading")[0] == "Date unavailable", status_row(alt, "Trading")[0])
 expect("different structure: nothing lost",
        all(t in alt["all_text"] for t in ["SEK-BASELINE-TEXT", "SEK-CATCHUP-TEXT", "SEK-INTEL-TEXT",
                                           "SEK-CATALYST-TEXT", "SEK-OWN-COMPRESSED-TEXT"]))
@@ -350,7 +404,8 @@ expect("unstructured file: says so and shows the full note",
        and any("JPY-PROSE-TEXT" in m for m in bad["markdown"]))
 expect("unstructured file: no numbered sections are invented", section_headings(bad) == [])
 expect("unstructured file: research date reported as not stated",
-       any(str(c[2][0]) == "**Not stated in the file**" for c in bad["calls"] if c[0] == "root.col0"))
+       any("The file states no research date in its header." in m for m in bad["markdown"])
+       and status_row(bad, "Trading")[0] == "Date unavailable", status_row(bad, "Trading")[0])
 expect("unstructured file: raw source still available", bad["code"] == [PROSE])
 
 put("CHF_TRADING.txt", "<<CHF_TRADING_BEGIN>>\n\n<<CHF_TRADING_END>>\n")
@@ -367,8 +422,9 @@ expect("switching to EUR shows EUR's brief only",
        eur["headers"] == ["EUR - Trading Brief"] and "EUR-SCENARIO-TEXT" in eur["all_text"]
        and "USD-" not in eur["all_text"])
 expect("EUR carries its own research date",
-       any(str(c[2][0]) == "**8 December 2026, 18:00 Paris desk cutoff**"
-           for c in eur["calls"] if c[0] == "root.col0"))
+       status_row(eur, "Trading")[0] == "8 Dec 2026"
+       and any("8 December 2026, 18:00 Paris desk cutoff" in m for m in eur["markdown"]),
+       status_row(eur, "Trading")[0])
 back = render("USD")
 expect("switching back shows USD's brief only",
        "USD-SCENARIO-TEXT" in back["all_text"] and "EUR-" not in back["all_text"])

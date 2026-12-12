@@ -37,7 +37,7 @@ __all__ = [
     "session_state", "sidebar", "cache_data", "cache_resource",
     "StopException", "column_config",
     # test-control surface
-    "reset", "calls", "rendered_text", "set_widget_value",
+    "reset", "calls", "call_contexts", "rendered_text", "set_widget_value",
     "set_dataframe_selection", "rerun_count",
 ]
 
@@ -47,6 +47,8 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 _CALLS = []          # list of (surface, method, args, kwargs)
+_CONTEXTS = []       # parallel to _CALLS: label of the innermost open box, or ""
+_OPEN = []           # stack of boxes entered with `with st.expander(...)` etc.
 _RERUNS = [0]
 _WIDGET_VALUES = {}  # key -> value, seeded by tests
 _DF_SELECTIONS = {}  # dataframe widget key -> list of row indices
@@ -54,11 +56,27 @@ _DF_SELECTIONS = {}  # dataframe widget key -> list of row indices
 
 def _record(surface, method, args, kwargs):
     _CALLS.append((surface, method, args, kwargs))
+    _CONTEXTS.append(_OPEN[-1] if _OPEN else "")
+
+
+def call_contexts():
+    """For each recorded call, the box it was made inside.
+
+    The label of the innermost `with st.expander(label):` block open at the
+    time, "<container>" for a `with st.container():` block, or "" when the
+    call was made at the top level. Same length and order as `calls()`. This
+    is how a test tells "inside expander X" from "after expander X", which
+    the surface name alone cannot say (app code calls `st.markdown`, not the
+    expander object).
+    """
+    return list(_CONTEXTS)
 
 
 def reset():
     """Clear session state, recorded calls, and any test-seeded widget values."""
     del _CALLS[:]
+    del _CONTEXTS[:]
+    del _OPEN[:]
     _RERUNS[0] = 0
     _WIDGET_VALUES.clear()
     _DF_SELECTIONS.clear()
@@ -197,15 +215,20 @@ class _DataframeReturn(dict):
 # ---------------------------------------------------------------------------
 
 class _DeltaGenerator(object):
-    def __init__(self, surface="root"):
+    def __init__(self, surface="root", box=None):
         self._surface = surface
+        self._box = box      # label tracked by call_contexts(); None = untracked
 
     # -- context manager (st.expander, st.container, columns, tabs) ----------
 
     def __enter__(self):
+        if self._box is not None:
+            _OPEN.append(self._box)
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if self._box is not None and _OPEN:
+            _OPEN.pop()
         return False
 
     # -- anything not explicitly modelled becomes a recorded no-op ----------
@@ -234,11 +257,11 @@ class _DeltaGenerator(object):
 
     def expander(self, label="", **kwargs):
         _record(self._surface, "expander", (label,), kwargs)
-        return _DeltaGenerator("%s.expander" % self._surface)
+        return _DeltaGenerator("%s.expander" % self._surface, box=str(label))
 
     def container(self, **kwargs):
         _record(self._surface, "container", (), kwargs)
-        return _DeltaGenerator("%s.container" % self._surface)
+        return _DeltaGenerator("%s.container" % self._surface, box="<container>")
 
     def empty(self, **kwargs):
         _record(self._surface, "empty", (), kwargs)

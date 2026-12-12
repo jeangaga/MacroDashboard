@@ -239,3 +239,115 @@ def render_load_status(results):
     if missing:
         bits.append(f"{missing} missing")
     st.caption("  ".join(bits))
+
+
+# --- Research Status panel (Trading tab) -------------------------------------
+#
+# Presentation only. Every date, age and status shown here is computed by
+# core/freshness.py; these helpers turn that model into two small Markdown
+# tables. The wording is the app's own, so nothing here is research text --
+# strings that come out of a research file are escaped before they are shown.
+
+RESEARCH_STATUS_TITLE = "Research status"
+RESEARCH_DETAILS_TITLE = "Optional sources & technical details"
+
+# Status tone -> the colour of a small dot in front of the words. The words
+# carry the meaning on their own; the dot only helps the eye.
+_TONE_COLOR = {"ok": "green", "warn": "orange", "alert": "red", "neutral": "gray"}
+_DOT = "\u25cf"
+
+
+def _cell(text):
+    """Text shown literally inside a Markdown table cell or list item: every
+    character Markdown or Streamlit would interpret is escaped, so a string
+    quoted from a research file can add no markup of its own."""
+    out = str(text or "").replace("\\", "\\\\")
+    for ch in "$~<`|[]*_":
+        out = out.replace(ch, "\\" + ch)
+    return " ".join(out.split())
+
+
+def _status_phrase(parts):
+    bits = []
+    for p in parts or []:
+        color = _TONE_COLOR.get(p.tone)
+        text = _cell(p.text)
+        bits.append(":%s[%s] %s" % (color, _DOT, text) if color else text)
+    return " \u00b7 ".join(bits)
+
+
+def research_status_table(status):
+    """The main panel as a Markdown table: the three core research layers and
+    the GitHub retrieval row. LIVE WEEK never appears here."""
+    lines = ["| Research status | Date | Status |", "|---|---|---|"]
+    for row in status.rows:
+        lines.append("| **%s** | %s | %s |" % (
+            _cell(row.label), _cell(row.date_text), _status_phrase(row.parts)))
+    return "\n".join(lines)
+
+
+def research_files_table(status):
+    """Per-file retrieval facts, for the collapsed details section."""
+    details = list(status.details)
+    if status.optional.detail is not None:
+        details.append(status.optional.detail)
+    lines = ["| Source | File | Retrieved (Paris) | State | Version |", "|---|---|---|---|---|"]
+    for d in details:
+        lines.append("| %s | %s | %s | %s | %s |" % (
+            _cell(d.label),
+            "`%s`" % d.filename if d.filename else "\u2014",
+            _cell(d.retrieved_text) or "\u2014",
+            _cell(d.state_label),
+            "`%s`" % d.version_short if d.version_short else "\u2014"))
+    return "\n".join(lines)
+
+
+RESEARCH_STATUS_KEY = "research-status"
+
+
+def _keyed_container(key):
+    """A container that carries the CSS class `st-key-<key>`, which is how
+    assets/style.css lets the panel's table wrap on a phone. Streamlit before
+    1.39 has no `key` argument; the panel then simply keeps the default table
+    behaviour (it scrolls inside its own box)."""
+    try:
+        return st.container(key=key)
+    except TypeError:
+        return st.container()
+
+
+def render_research_status(status):
+    """The compact Research Status panel: open by default, collapsible."""
+    with _keyed_container(RESEARCH_STATUS_KEY):
+        with st.expander(RESEARCH_STATUS_TITLE, expanded=True):
+            st.markdown(research_status_table(status))
+            for line in status.attention:
+                st.caption(":orange[%s] %s" % (_DOT, _cell(line)))
+            st.caption(
+                "Research dates are the ones the files state. The last row is when "
+                "the files were downloaded (Paris time); it says nothing about how "
+                "recent the research is."
+            )
+
+
+def render_research_details(status):
+    """Body of the collapsed "Optional sources & technical details" section.
+    The caller opens the expander (and places the LIVE WEEK control in it)."""
+    opt = status.optional
+    st.markdown("**Optional source**")
+    st.caption("  \n".join(_cell(x) for x in [opt.headline] + list(opt.lines) if x))
+
+    st.markdown("**Files**")
+    st.markdown(research_files_table(status))
+    st.caption("Version = the first characters of the file's git blob id, which "
+               "names one exact version of the file.")
+
+    for d in status.details:
+        if not d.lines:
+            continue
+        st.markdown("**%s**" % _cell(d.label))
+        st.markdown("\n".join("- %s" % _cell(x) for x in d.lines))
+
+    if status.limitations:
+        st.markdown("**Limitations**")
+        st.markdown("\n".join("- %s" % _cell(x) for x in status.limitations))

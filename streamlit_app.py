@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import time
 
 import pandas as pd
 import streamlit as st
@@ -27,6 +28,19 @@ from core.config import (
     sources_for_country,
 )
 from core.article import escape_inline, escape_literals, promote_list_labels, to_markdown
+from core.freshness import (
+    KIND_LIVE,
+    KIND_MACRO,
+    KIND_TRADING,
+    KIND_WEEK,
+    build_research_status,
+    describe_macro_version,
+    fmt_date,
+    layer_file,
+    order_macro_versions,
+    paris_today,
+    undated_above_latest,
+)
 from core.loaders import LoadResult, invalidate_cache, load_file, load_many
 from core.normalize import (
     catalogue_key,
@@ -57,8 +71,11 @@ from core.render import (
     render_load_status,
     render_release_card,
     RAW_TEXT_KEY,
+    RESEARCH_DETAILS_TITLE,
     raw_text_mode,
     render_release_list,
+    render_research_details,
+    render_research_status,
     render_research_text,
     render_week_note_sections,
     render_week_summary,
@@ -233,43 +250,84 @@ def _trading_not_found(error):
     return bool(error) and "404" in str(error)
 
 
-def _retrieval_stamp(result):
-    """When this copy of the file was downloaded from GitHub, in UTC.
+def _trading_week_file(scope):
+    """(filename, load result, parsed blocks) for the scope's frozen WEEK file.
 
-    This is a property of the download, not of the research: the date of the
-    analysis is whatever the note itself states, and the two are shown apart.
+    Loaded and parsed once per run of the Trading page; both the Research
+    Status panel and the Compressed Week Note read from this one result.
+    (None, None, []) when the scope has no WEEK file configured.
     """
-    how = {
-        "github": "fetched from GitHub",
-        "cache": "from the local cache",
-        "cache-stale": "last good copy, GitHub unreachable",
-    }.get(result.source, result.source or "")
-    if not result.fetched_at:
-        return ("time not recorded" + (f" ({how})" if how else ""))
-    when = _dt.datetime.fromtimestamp(result.fetched_at, _dt.timezone.utc)
-    stamp = f"{when.day} {when.strftime('%b %Y, %H:%M')} UTC"
-    return f"{stamp} ({how})" if how else stamp
+    filename = SCOPE_FILES.get(scope, {}).get("frozen_week", "")
+    if not filename:
+        return "", None, []
+    result = _load_file(filename)
+    blocks = extract_blocks(result.text, source_file=result.filename) if result.text else []
+    return filename, result, blocks
 
 
-def _latest_compressed_week_note(scope):
+def _latest_compressed_week_note(scope, week=None):
     """(label, body, filename) -- the newest section I of the scope's WEEK file.
 
     Used for the Trading page's Compressed Week Note when the Trading file
     carries none of its own. Same source and ordering as the Week Recap tab.
-    Returns ("", "", filename) when there is nothing to show.
+    Returns ("", "", filename) when there is nothing to show. `week` is the
+    `_trading_week_file` result when the caller already has it.
     """
-    filename = SCOPE_FILES.get(scope, {}).get("frozen_week", "")
+    filename, _result, blocks = week if week is not None else _trading_week_file(scope)
     if not filename:
         return "", "", ""
-    result = _load_file(filename)
-    if not result.text:
-        return "", "", filename
-    blocks = extract_blocks(result.text, source_file=result.filename)
     scope_blocks = [b for b in blocks if b.region == scope] or blocks
     for entry in _recap_entries(scope_blocks):
         if entry["body"]:
             return entry["label"] or "", entry["body"], filename
     return "", "", filename
+
+
+# Session key of the "load the optional LIVE WEEK file" switch, per scope.
+_LIVE_WEEK_KEY = "rs_live_%s"
+
+
+def _trading_research_status(scope, trading_file, trading_result, note, week):
+    """The Research Status model for the Trading page.
+
+    Uses the three core files -- Trading (already loaded by the caller), the
+    Macro Note and the frozen WEEK -- through the same cached loader as the
+    other tabs, so no file is requested twice in a run. The optional LIVE WEEK
+    file is requested only when the reader has ticked its switch.
+    """
+    files_cfg = SCOPE_FILES.get(scope, {})
+    week_file, week_result, week_blocks = week
+    macro_file = files_cfg.get("macro_note", "")
+    live_file = files_cfg.get("live_week", "")
+    live_wanted = bool(live_file) and bool(st.session_state.get(_LIVE_WEEK_KEY % scope, False))
+    files = {
+        KIND_TRADING: layer_file(KIND_TRADING, trading_file, trading_result),
+        KIND_MACRO: layer_file(KIND_MACRO, macro_file,
+                               _load_file(macro_file) if macro_file else None),
+        KIND_WEEK: layer_file(KIND_WEEK, week_file, week_result),
+        KIND_LIVE: layer_file(KIND_LIVE, live_file,
+                              _load_file(live_file) if live_wanted else None,
+                              requested=live_wanted),
+    }
+    return build_research_status(
+        scope, files, paris_today(time.time()),
+        week_blocks=week_blocks, trading_note=note,
+    )
+
+
+def _render_trading_research_status(scope, status):
+    """The panel, then the collapsed optional/technical section under it."""
+    render_research_status(status)
+    with st.expander(RESEARCH_DETAILS_TITLE, expanded=False):
+        if status.optional.configured:
+            st.checkbox(
+                f"Load the optional LIVE WEEK file ({status.optional.filename})",
+                key=_LIVE_WEEK_KEY % scope,
+                help="LIVE WEEK is an optional, rarely used source. It is only "
+                     "downloaded when this box is ticked, and it never changes "
+                     "the status of the three core research files.",
+            )
+        render_research_details(status)
 
 
 def _render_trading_body(section):
@@ -296,6 +354,17 @@ def tab_trading(state):
 
     filename = trading_filename(scope)
     result = _load_file(filename)
+    note = (parse_trading_note(result.text, scope=scope, source_file=filename)
+            if result.text else None)
+
+    # Research status first: how old each research layer is, and whether the
+    # brief was built on the latest WEEK and Macro Note. Shown even when the
+    # scope has no Trading Brief, for the layers that do exist.
+    week = _trading_week_file(scope)
+    status = _trading_research_status(scope, filename, result, note, week)
+    if note is not None and note.title:
+        st.caption(note.title)
+    _render_trading_research_status(scope, status)
 
     if not result.text:
         if _trading_not_found(result.error) or not result.error:
@@ -319,23 +388,8 @@ def tab_trading(state):
             f"retrieved. {result.error}"
         )
 
-    note = parse_trading_note(result.text, scope=scope, source_file=filename)
-
-    # Header: the note's own title, then the three facts a reader needs before
-    # trusting the page -- how old the analysis is, which file it is, and when
-    # that file was downloaded. The first and last are different things.
-    if note.title:
-        st.caption(note.title)
-    facts = st.columns(3)
-    facts[0].caption("Research as of")
-    if note.as_of:
-        facts[0].markdown(f"**{escape_inline(note.as_of)}**")
-    else:
-        facts[0].markdown("**Not stated in the file**")
-    facts[1].caption("Source file")
-    facts[1].markdown(f"**{filename}**")
-    facts[2].caption("Retrieved from GitHub")
-    facts[2].markdown(f"**{_retrieval_stamp(result)}**")
+    # The research date, the source file and the retrieval time are in the
+    # Research status panel above. What follows is the note's own header.
     if note.header_lines:
         # The note's own header lines, verbatim (status, cutoffs, windows).
         st.caption("  \n".join(escape_inline(ln) for ln in note.header_lines))
@@ -385,7 +439,7 @@ def tab_trading(state):
                     st.caption(s.header)
                     _render_trading_body(s)
         else:
-            label, body, week_file = _latest_compressed_week_note(scope)
+            label, body, week_file = _latest_compressed_week_note(scope, week)
             if body:
                 title = ROLE_TITLES[ROLE_COMPRESSED]
                 if label:
@@ -1053,54 +1107,25 @@ def tab_macro_synthesis(state):
 _MACRO_NOTE_VIEWS = ["Latest note only", "Previous notes", "All notes archive"]
 
 
-_AS_OF_RE = re.compile(r"^\s*As of:\s*(.+?)\s*$", re.MULTILINE)
-
-
-def _note_as_of_date(block):
-    """Parse the `As of:` version stamp at the top of a macro note.
-
-    This is the authoritative version date and is always written in a clean,
-    parseable form (e.g. "30 June 2026"). It is preferred over the block's
-    `Data window:` end date, which can be fuzzy prose like
-    "late May to late June 2026" that `parse_release_date` cannot parse.
-    Returns a date or None.
-    """
-    if block is None or not getattr(block, "raw_text", ""):
-        return None
-    m = _AS_OF_RE.search(block.raw_text)
-    if not m:
-        return None
-    return parse_release_date(m.group(1))
-
-
 def _macro_note_versions(blocks):
     """Order parsed note blocks (in document order) so the most recent
-    version is first.
+    version is first. Returns (block, window label, start, end, index) tuples.
 
-    Files store the newest note ON TOP, so document order alone already puts
-    the latest first. To be robust we sort by the `As of:` version date when
-    present, then the data-window end date, then reverse document order so the
-    top-of-file note wins any remaining tie. Notes whose `As of:` date cannot
-    be parsed fall back to those secondary keys rather than sinking to the
-    bottom, which previously caused a newer note with fuzzy `Data window:`
-    prose (e.g. "late May to late June 2026") to be ranked below an older
-    note that happened to have a clean, parseable window.
+    The ordering itself is `core.freshness.order_macro_versions`, shared with
+    the Trading page's Research Status panel so that both always name the same
+    latest note. Each version is dated by what its own header states -- an
+    "As of" line in any of the spellings in use, an "Updated through" or
+    "Information cut-off" line, a "Reference date", a legacy "Date:" -- and
+    only then by its data window. Until this was shared, only a plain
+    `As of:` line was read, and a newer note written as `**As of:** ...` or
+    with a `Reference date:` ranked below older notes. Undated notes go last;
+    the file's own order (newest on top) breaks ties.
     """
-    annotated = []
-    for i, b in enumerate(blocks):
-        label, start, end = block_data_window(b)
-        as_of = _note_as_of_date(b)
-        annotated.append((b, label, start, end, i, as_of))
-    annotated.sort(
-        key=lambda x: (
-            x[5] or _dt.date.min,  # As of: version date desc primary
-            x[3] or _dt.date.min,  # data-window end-date desc tiebreak
-            -x[4],                 # top-of-file (earlier index) wins final ties
-        ),
-        reverse=True,
-    )
-    # Preserve the original 5-tuple shape expected by callers.
-    return [(b, label, start, end, i) for (b, label, start, end, i, _as_of) in annotated]
+    out = []
+    for v in order_macro_versions(blocks):
+        label, start, end = block_data_window(v.block)
+        out.append((v.block, label, start, end, v.index))
+    return out
 
 
 def _seed_macro_note_picker(session_state, sidebar_scope, note_options):
@@ -1312,8 +1337,9 @@ def tab_macro_notes(state):
         st.info(f"No note versions parsed from `{filename}`.")
         return
 
-    latest_block, latest_label, latest_start, latest_end, _ = versions[0]
+    latest_block, latest_label, latest_start, latest_end, latest_idx = versions[0]
     previous = versions[1:]
+    latest_version = describe_macro_version(latest_block, latest_idx)
 
     # File / scope / latest window header - shown ONCE at the top, never
     # repeated before each historical block.
@@ -1323,7 +1349,16 @@ def tab_macro_notes(state):
         header_bits.append(f"Latest data window: {latest_label}")
     elif latest_end:
         header_bits.append(f"Latest as-of: {latest_end.isoformat()}")
+    if latest_version.date:
+        header_bits.append(
+            f"Latest note dated {fmt_date(latest_version.date)} ({latest_version.date_label})")
     st.caption("  |  ".join(header_bits))
+    undated = undated_above_latest(order_macro_versions(blocks))
+    if undated:
+        st.caption(
+            f"{undated} version(s) higher in the file carry no readable date; "
+            "the latest note is chosen among the dated versions only."
+        )
 
     if view_mode == "Latest note only":
         # A note that opens with its own H1 is titled by it; only a legacy
