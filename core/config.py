@@ -3,7 +3,8 @@ Central configuration for the Macro FX Feed Dashboard.
 
 All GitHub coordinates, file conventions, scope definitions, and marker
 stems live here. Derived from a live probe of
-jeangaga/mon-mini-chat-bot/main/notes/ (Apr 2026).
+jeangaga/mon-mini-chat-bot/main/notes/ (Apr 2026); macro-note mappings
+re-checked against the repository in Dec 2026.
 """
 from __future__ import annotations
 
@@ -66,26 +67,32 @@ SCOPE_FILES = {
             "pm_style": "WEEKPM.txt", "macro_note": ""},
     "AUD": {"frozen_week": "AUD_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "AUD_MACRO_NOTE.txt"},
-    "CAD": {"frozen_week": "CAD_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
-    "CHF": {"frozen_week": "CHF_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
+    "CAD": {"frozen_week": "CAD_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "CAD_MACRO_NOTE.txt"},
+    "CHF": {"frozen_week": "CHF_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "CHF_MACRO_NOTE.txt"},
     "GBP": {"frozen_week": "GBP_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "GBP_MACRO_NOTE.txt"},
     "JPY": {"frozen_week": "JPY_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "JPY_MACRO_NOTE.txt"},
-    "NOK": {"frozen_week": "NOK_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
-    "SEK": {"frozen_week": "SEK_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
+    "NOK": {"frozen_week": "NOK_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "NOK_MACRO_NOTE.txt"},
+    "SEK": {"frozen_week": "SEK_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "SEK_MACRO_NOTE.txt"},
     "BRL": {"frozen_week": "BRL_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "BRL_MACRO_NOTE.txt"},
     "CNH": {"frozen_week": "CNH_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "CNH_MACRO_NOTE.txt"},
-    "INR": {"frozen_week": "INR_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
+    "INR": {"frozen_week": "INR_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "INR_MACRO_NOTE.txt"},
     "KRW": {"frozen_week": "KRW_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
     "MXN": {"frozen_week": "MXN_WEEK.txt", "live_week": "", "pm_style": "",
             "macro_note": "MXN_MACRO_NOTE.txt"},
     "PLN": {"frozen_week": "PLN_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
     "TRY": {"frozen_week": "TRY_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
     "TWD": {"frozen_week": "TWD_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
-    "ZAR": {"frozen_week": "ZAR_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
+    "ZAR": {"frozen_week": "ZAR_WEEK.txt", "live_week": "", "pm_style": "",
+            "macro_note": "ZAR_MACRO_NOTE.txt"},
     "WEEKPM":     {"frozen_week": "", "live_week": "", "pm_style": "WEEKPM.txt",     "macro_note": ""},
     "MACROPM":    {"frozen_week": "", "live_week": "", "pm_style": "MACROPM.txt",    "macro_note": ""},
     "SHORT_WEEK": {"frozen_week": "SHORT_WEEK.txt", "live_week": "", "pm_style": "", "macro_note": ""},
@@ -93,6 +100,48 @@ SCOPE_FILES = {
 }
 
 REGION_FILES = SCOPE_FILES
+
+# ---------------------------------------------------------------------------
+# Research layers and freshness
+# ---------------------------------------------------------------------------
+# Three files make up the research on a scope and are produced independently:
+#   trading      <SCOPE>_TRADING.txt     current operational read, on demand
+#   macro_note   <SCOPE>_MACRO_NOTE.txt  structural scenario, periodic
+#   frozen_week  <SCOPE>_WEEK.txt        finalized weekly archive
+# The live week file is optional and rarely used: its absence, emptiness or
+# age is never a research gap and never changes the status of the three above.
+# The keys are the SCOPE_FILES keys, plus "trading" (see core.trading).
+
+CORE_RESEARCH_SOURCES = ["trading", "macro_note", "frozen_week"]
+OPTIONAL_RESEARCH_SOURCES = ["live_week"]
+
+RESEARCH_SOURCE_LABELS = {
+    "trading": "Trading",
+    "macro_note": "Macro Note",
+    "frozen_week": "Frozen WEEK",
+    "live_week": "LIVE WEEK",
+}
+
+# "Today", ages and displayed retrieval times use this timezone.
+APP_TIMEZONE = "Europe/Paris"
+
+# Freshness thresholds. Read by core/freshness.py; nothing in the Streamlit
+# layer hard-codes them.
+#   Trading: elapsed business days (Mon-Fri, no holiday calendar) since the
+#     research date. <= current_max -> Current, <= aging_max -> Aging,
+#     above -> Refresh recommended.
+#   Macro Note: calendar days. <= recent_max -> Recent, <= aging_max -> Aging,
+#     above -> Review recommended.
+#   catchup_gap_business_days: a Trading note whose stated catch-up-through
+#     date is at least this many business days before its as-of date is aged
+#     from the catch-up date, so a recent edit cannot hide older coverage.
+FRESHNESS_THRESHOLDS = {
+    "trading_current_max_business_days": 1,
+    "trading_aging_max_business_days": 3,
+    "macro_note_recent_max_days": 14,
+    "macro_note_aging_max_days": 28,
+    "catchup_gap_business_days": 2,
+}
 
 ALL_NOTE_FILES = sorted({
     f for scope_map in SCOPE_FILES.values() for f in scope_map.values() if f
@@ -126,6 +175,9 @@ BLOCK_STEMS = {
         "AUD_MACRO_NOTE", "BRL_MACRO_NOTE", "CNH_MACRO_NOTE",
         "EUR_MACRO_NOTE", "GBP_MACRO_NOTE", "JPY_MACRO_NOTE",
         "MXN_MACRO_NOTE", "USD_MACRO_NOTE", "US_MACRO_NOTE",
+        # Added Dec 2026 after a second probe of notes/: these files exist.
+        "CAD_MACRO_NOTE", "CHF_MACRO_NOTE", "INR_MACRO_NOTE",
+        "NOK_MACRO_NOTE", "SEK_MACRO_NOTE", "ZAR_MACRO_NOTE",
     ],
 }
 

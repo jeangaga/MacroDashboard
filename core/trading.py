@@ -90,10 +90,27 @@ _FIRST_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _MONTHS = {m: i + 1 for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
 _DATE_RE = re.compile(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b")
+_ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+# Optional machine-readable header lines ("AS_OF: 2026-12-11 08:30"). No
+# published file carries them yet: this is the proposed standard for future
+# Trading notes, read when present and never required. core/freshness.py
+# interprets the values; here they only need to stay header lines instead of
+# being mistaken for ALL-CAPS section headings.
+METADATA_KEYS = (
+    "AS_OF", "TIMEZONE", "CATCHUP_THROUGH",
+    "MACRO_NOTE_AS_OF", "MACRO_NOTE_VERSION",
+    "WEEK_DATA_END", "WEEK_SOURCE_VERSION",
+    "LIVE_WEEK_DATA_END", "LIVE_WEEK_SOURCE_VERSION",
+    "RESEARCH_STATUS",
+)
+METADATA_LINE_RE = re.compile(
+    r"^[ \t]*(%s)[ \t]*:[ \t]*(.*?)[ \t]*$" % "|".join(METADATA_KEYS))
 
 # Header lines that carry the research date, most specific first. Each entry
 # is (label shown to the reader, pattern); group 1 is the value as written.
 _AS_OF_PATTERNS = [
+    ("As of", re.compile(r"^\s*AS_OF\s*:\s*(.+)")),
     ("Last analytical update", re.compile(r"last\s+analytical\s+update\s*:\s*(.+)", re.I)),
     ("Updated", re.compile(r"\binitiali[sz]ed\s+and\s+updated\s*:\s*(.+)", re.I)),
     ("Updated", re.compile(r"\b(?:last\s+)?updated?\s*:\s*(.+)", re.I)),
@@ -207,23 +224,32 @@ def extract_as_of(lines):
 
 
 def parse_date(text):
-    """First "9 December 2026" / "9 Dec 2026" style date in `text`, or None."""
+    """First "9 December 2026" / "9 Dec 2026" / "2026-12-09" date in `text`,
+    or None. Whichever form appears first in the text wins."""
+    found = []
     for m in _DATE_RE.finditer(text or ""):
         month = _MONTHS.get(m.group(2)[:3].lower())
         if not month:
             continue
         try:
-            return _dt.date(int(m.group(3)), month, int(m.group(1)))
+            found.append((m.start(), _dt.date(int(m.group(3)), month, int(m.group(1)))))
+            break
         except ValueError:
             continue
-    return None
+    for m in _ISO_DATE_RE.finditer(text or ""):
+        try:
+            found.append((m.start(), _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))))
+            break
+        except ValueError:
+            continue
+    return min(found)[1] if found else None
 
 
 def _split_caps_blocks(lines):
     """Split lines at ALL-CAPS heading lines -> [(heading or "", [body lines])]."""
     blocks = [("", [])]
     for ln in lines:
-        if is_caps_heading(ln):
+        if is_caps_heading(ln) and not METADATA_LINE_RE.match(ln):
             blocks.append((ln.strip(), []))
         else:
             blocks[-1][1].append(ln)

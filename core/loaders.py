@@ -8,6 +8,7 @@ load_file(filename) -> LoadResult
 """
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,19 @@ class LoadResult:
     source: str
     fetched_at: float
     error: Optional[str] = None
+    # Git blob id of the file as GitHub stores it ("" when unknown). It names
+    # one exact version of the file, which is how a Trading brief cites the
+    # research it was built on -- see core/freshness.py.
+    blob_sha: str = ""
+
+
+def git_blob_sha(data):
+    """Git's blob id for `data` (bytes): sha1 of b"blob <len>\\0" + data.
+
+    The same value GitHub shows as a file's blob SHA. Computed locally, so no
+    extra request is needed to know which version of a file is on screen.
+    """
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def _cache_path(filename):
@@ -31,21 +45,42 @@ def _cache_path(filename):
     return CACHE_DIR / safe
 
 
-def _read_cache(filename):
+def _read_cache_entry(filename):
+    """(text, mtime, blob_sha) for the cached copy, or None.
+
+    The cache file holds the bytes GitHub served, so the blob id is computed
+    from them. The text handed to the app has its line endings normalised to
+    "\\n", exactly as before. Copies written by an older version of this
+    module on Windows carry "\\r\\r\\n" line endings (text-mode writes turned
+    each "\\r\\n" into "\\r\\r\\n"); those are repaired on the way in.
+    """
     p = _cache_path(filename)
     if not p.exists():
         return None
     try:
-        text = p.read_text(encoding="utf-8")
+        raw = p.read_bytes()
+        mtime = p.stat().st_mtime
     except OSError:
         return None
-    return text, p.stat().st_mtime
+    if b"\r\r\n" in raw:
+        raw = raw.replace(b"\r\r\n", b"\r\n")
+    text = raw.decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text, mtime, git_blob_sha(raw)
+
+
+def _read_cache(filename):
+    entry = _read_cache_entry(filename)
+    if entry is None:
+        return None
+    return entry[0], entry[1]
 
 
 def _write_cache(filename, text):
+    """Store the file byte for byte (no newline translation)."""
     p = _cache_path(filename)
     try:
-        p.write_text(text, encoding="utf-8")
+        p.write_bytes(text.encode("utf-8"))
     except OSError:
         pass
 
@@ -73,22 +108,24 @@ def invalidate_cache():
 
 def load_file(filename, *, force_refresh=False):
     now = time.time()
-    cache = _read_cache(filename)
+    cache = _read_cache_entry(filename)
     if not force_refresh and cache is not None:
-        text, mtime = cache
+        text, mtime, sha = cache
         current = _FETCHED_IN.get(filename, 0) >= _GENERATION
         if now - mtime < CACHE_TTL_SECONDS and current:
-            return LoadResult(filename=filename, text=text, source="cache", fetched_at=mtime)
+            return LoadResult(filename=filename, text=text, source="cache",
+                              fetched_at=mtime, blob_sha=sha)
     try:
         text = fetch_file(filename)
         _write_cache(filename, text)
         _FETCHED_IN[filename] = _GENERATION
-        return LoadResult(filename=filename, text=text, source="github", fetched_at=now)
+        return LoadResult(filename=filename, text=text, source="github", fetched_at=now,
+                          blob_sha=git_blob_sha(text.encode("utf-8")))
     except GitHubFetchError as exc:
         if cache is not None:
-            text, mtime = cache
+            text, mtime, sha = cache
             return LoadResult(filename=filename, text=text, source="cache-stale",
-                              fetched_at=mtime, error=str(exc))
+                              fetched_at=mtime, error=str(exc), blob_sha=sha)
         return LoadResult(filename=filename, text="", source="cache-stale",
                           fetched_at=0.0, error=str(exc))
 
